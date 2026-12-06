@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toll Processing · Ops Console</title>
+<style>
+  :root {
+    --bg: #f3f4f6; --card: #fff; --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #0f766e; --accent-soft: #ccfbf1; --warn: #b45309; --warn-soft: #fef3c7;
+    --bad: #b91c1c; --bad-soft: #fee2e2; --good: #15803d; --good-soft: #dcfce7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: #111827; color: #f9fafb; padding: 12px 24px; display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  header .sub { color: #9ca3af; font-size: 13px; }
+  header a { color: #5eead4; text-decoration: none; }
+  .spacer { flex: 1; }
+  main { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; padding: 16px 24px 40px; max-width: 1600px; margin: 0 auto; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+  section h2 { font-size: 14px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .s4 { grid-column: span 4; } .s5 { grid-column: span 5; } .s7 { grid-column: span 7; } .s8 { grid-column: span 8; } .s12 { grid-column: span 12; }
+  @media (max-width: 1100px) { .s4, .s5, .s7, .s8 { grid-column: span 12; } }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=number], input[type=text], select { font: inherit; padding: 3px 6px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; }
+  input[type=number] { width: 72px; }
+  button { font: inherit; border: 1px solid #d1d5db; background: #fff; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.danger { color: var(--bad); border-color: #fca5a5; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+  .muted { color: var(--muted); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pill.good { background: var(--good-soft); color: var(--good); } .pill.bad { background: var(--bad-soft); color: var(--bad); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); } .pill.info { background: var(--accent-soft); color: var(--accent); }
+  .bars .bar { display: grid; grid-template-columns: 190px 1fr 60px; gap: 8px; align-items: center; margin: 3px 0; font-size: 13px; }
+  .bars .track { background: #f3f4f6; border-radius: 4px; height: 14px; overflow: hidden; }
+  .bars .fill { background: var(--accent); height: 100%; transition: width .4s; }
+  .bars .fill.wait { background: #d97706; }
+  .kpis { display: flex; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .kpi { background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; min-width: 110px; }
+  .kpi b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
+  .kpi span { font-size: 12px; color: var(--muted); }
+  .checks li { list-style: none; margin: 4px 0; }
+  .checks { padding: 0; margin: 0; }
+  .reviews { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .review { border: 1px solid var(--line); border-radius: 8px; padding: 10px; background: #fcfcfd; }
+  .review img { width: 100%; border-radius: 6px; display: block; background: #3a3f44; aspect-ratio: 360/190; }
+  .review .meta { font-size: 12px; color: var(--muted); margin: 6px 0; }
+  .review .result { font-size: 12px; margin-top: 6px; min-height: 16px; }
+  .review input.plate { width: 110px; text-transform: uppercase; font-family: ui-monospace, monospace; }
+  .review input.state { width: 44px; text-transform: uppercase; }
+  .err { color: var(--bad); font-size: 12px; }
+  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .files { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; }
+  .files div { background: #f9fafb; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+  .files b { font-size: 18px; display: block; }
+  .scroll { max-height: 320px; overflow: auto; }
+  a.wf { color: var(--accent); text-decoration: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>County Toll Authority · Transaction Processing</h1>
+  <span class="sub">Temporal demo ops console</span>
+  <span class="spacer"></span>
+  <a id="temporalLink" href="#" target="_blank" rel="noopener">Temporal UI ↗</a>
+  <span class="sub" id="refreshed">connecting…</span>
+</header>
+
+<main>
+  <section class="s4">
+    <h2>Drop batch files</h2>
+    <div class="row">
+      <label>Files <input type="number" id="dropFiles" value="2" min="1" max="50"></label>
+      <label>Txns/file <input type="number" id="dropTxns" value="100" min="1" max="20000"></label>
+      <button class="primary" onclick="drop({files: +val('dropFiles'), txnsPerFile: +val('dropTxns')})">Drop</button>
+      <button onclick="drop({files: 20, txnsPerFile: 300})" title="Holiday surge: 20 files x 300 txns">Surge</button>
+    </div>
+    <div class="row">
+      <select id="corruptMode">
+        <option value="checksum">checksum mismatch</option>
+        <option value="truncated">truncated upload</option>
+        <option value="schema">schema-invalid XML</option>
+        <option value="trailer">trailer count wrong</option>
+      </select>
+      <button onclick="drop({files: 1, txnsPerFile: 25, corrupt: val('corruptMode')})">Drop corrupt file</button>
+    </div>
+    <div class="row">
+      <select id="dupMode">
+        <option value="renamed">same content, new name</option>
+        <option value="same">same name re-dropped</option>
+        <option value="conflict">same batchId, different content</option>
+      </select>
+      <button onclick="drop({duplicate: val('dupMode')})">Drop duplicate of last file</button>
+    </div>
+    <div id="dropResult" class="muted mono"></div>
+    <div class="files" id="files"></div>
+  </section>
+
+  <section class="s8">
+    <h2>Fault injection <span class="spacer"></span><button class="danger" onclick="resetChaos()">Reset all faults</button></h2>
+    <table>
+      <thead><tr><th>System</th><th class="num">Error %</th><th class="num">Latency ms</th><th class="num">Rate limit /s</th><th>Outage / maintenance</th><th>Special</th><th class="num">Reqs</th><th class="num">500</th><th class="num">429</th><th class="num">503</th></tr></thead>
+      <tbody id="chaosRows"></tbody>
+    </table>
+    <div class="muted" style="margin-top:6px;font-size:12px">Changes apply immediately. "Maintenance" answers 503 + Retry-After (the IOP Hub's monthly window); parked work retries on a capped timer (20s in the demo, 10 min in production) instead of hammering, so an early end is noticed quickly.</div>
+  </section>
+
+  <section class="s7">
+    <h2>Pipeline · in-flight TollTransactionWorkflows by status</h2>
+    <div class="kpis" id="kpis"></div>
+    <div class="bars" id="bars"></div>
+  </section>
+
+  <section class="s5">
+    <h2>Reconciliation · gateway ↔ ledger</h2>
+    <div class="kpis" id="reconKpis"></div>
+    <ul class="checks" id="checks"></ul>
+  </section>
+
+  <section class="s12">
+    <h2>Plate review queue · human-in-the-loop <span class="pill info" id="reviewCount">0</span>
+      <span class="spacer"></span><button onclick="autoReview()" title="Uses the ground truth in the image - demo shortcut">Auto-review all (demo)</button></h2>
+    <div class="muted" style="font-size:12px;margin-bottom:8px">Each card is a running workflow blocked on <code>WaitConditionAsync(review != null, PlateReviewTimeout)</code>. Submitting sends the <code>SubmitPlateReview</code> Workflow Update; the validator rejects bad input before anything is written to history.</div>
+    <div class="reviews" id="reviews"><span class="muted">No plates awaiting review.</span></div>
+  </section>
+
+  <section class="s7">
+    <h2>Batches · toll.batch_reconciliation</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Batch</th><th>Status</th><th class="num">Txns</th><th class="num">Settled</th><th class="num">In flight</th><th class="num">Paid</th><th class="num">Inv</th><th class="num">IOP</th><th class="num">W/O</th><th class="num">Dup posts</th></tr></thead>
+      <tbody id="batches"></tbody>
+    </table></div>
+  </section>
+
+  <section class="s5">
+    <h2>File events · toll.file_events</h2>
+    <div class="scroll"><table><tbody id="fileEvents"></tbody></table></div>
+    <h2 style="margin-top:12px">Ledger outcomes · toll.txn_outcomes</h2>
+    <table><thead><tr><th>Outcome</th><th class="num">Count</th><th class="num">Amount</th><th class="num">Dup posts suppressed</th></tr></thead><tbody id="outcomes"></tbody></table>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const val = id => $(id).value;
+const money = c => '$' + (Number(c || 0) / 100).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let temporalUi = '#', ns = 'default';
+const wfLink = id => `<a class="wf" target="_blank" rel="noopener" href="${temporalUi}/namespaces/${ns}/workflows/${encodeURIComponent(id)}">${esc(id)}</a>`;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {headers: {'Content-Type': 'application/json'}, ...opts});
+  const text = await r.text();
+  let body; try { body = JSON.parse(text); } catch { body = text; }
+  if (!r.ok) throw new Error(body?.error || text || r.statusText);
+  return body;
+}
+
+async function drop(req) {
+  try { const r = await api('/api/drop', {method: 'POST', body: JSON.stringify(req)}); $('dropResult').textContent = 'Dropped: ' + r.dropped.join(', '); }
+  catch (e) { $('dropResult').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+
+// ── Fault injection table ─────────────────────────────────────────────────────────────────────────────────
+const SERVICES = [
+  ['files', 'Batch file service'], ['accounts', 'Accounts'], ['dmv', 'DMV'], ['gateway', 'Payment gateway'],
+  ['invoicing', 'Invoicing'], ['iop', 'IOP Hub'], ['ledger', 'Ledger (our DB writes)']];
+const SPECIAL = {
+  gateway: ['hangAfterCommitRate', 'charge-then-hang %', 100],
+  iop: ['dispositionDelaySeconds', 'disposition delay s', 1],
+  ledger: ['failAfterCommitRate', 'fail-after-commit %', 100]};
+
+function buildChaosRows() {
+  $('chaosRows').innerHTML = SERVICES.map(([s, label]) => {
+    const sp = SPECIAL[s];
+    const net = s !== 'ledger';
+    return `<tr data-svc="${s}"><td><b>${label}</b></td>
+      <td class="num">${net ? `<input type="number" min="0" max="100" data-k="errorRate" data-scale="100">` : ''}</td>
+      <td class="num">${net ? `<input type="number" min="0" step="100" data-k="latencyMs" data-scale="1">` : ''}</td>
+      <td class="num">${net ? `<input type="number" min="0" data-k="rateLimitPerSecond" data-scale="1">` : ''}</td>
+      <td>${net ? `<button onclick="outage('${s}', +prompt('Maintenance window length in seconds (demo stand-in for 8 hours)', '120'))">Start…</button>
+                   <button onclick="outage('${s}', 0)">End</button> <span class="outage"></span>` : ''}</td>
+      <td>${sp ? `${sp[1]} <input type="number" min="0" data-k="${sp[0]}" data-scale="${sp[2]}">` : ''}</td>
+      <td class="num c-req"></td><td class="num c-500"></td><td class="num c-429"></td><td class="num c-503"></td></tr>`;
+  }).join('');
+  document.querySelectorAll('#chaosRows input').forEach(inp => inp.addEventListener('change', async () => {
+    const svc = inp.closest('tr').dataset.svc;
+    const v = Number(inp.value) / Number(inp.dataset.scale);
+    try { await api(`/api/chaos/${svc}`, {method: 'PUT', body: JSON.stringify({[inp.dataset.k]: v})}); } catch (e) { alert(e.message); }
+  }));
+}
+
+async function outage(svc, seconds) {
+  if (Number.isNaN(seconds)) return;
+  await api(`/api/chaos/${svc}`, {method: 'PUT', body: JSON.stringify({outageSeconds: seconds})});
+}
+async function resetChaos() { await api('/api/chaos-reset', {method: 'POST'}); }
+
+function renderChaos(chaos) {
+  if (!chaos?.config) return;
+  for (const tr of document.querySelectorAll('#chaosRows tr')) {
+    const svc = tr.dataset.svc, c = chaos.config[svc], k = chaos.counters?.[svc];
+    if (!c) continue;
+    tr.querySelectorAll('input').forEach(inp => {
+      if (document.activeElement === inp) return;
+      const raw = c[inp.dataset.k] ?? 0;
+      inp.value = Math.round(raw * Number(inp.dataset.scale) * 100) / 100;
+    });
+    const o = tr.querySelector('.outage');
+    if (o) o.innerHTML = c.inOutage ? `<span class="pill bad">DOWN ${Math.max(0, Math.round((new Date(c.outageUntil) - Date.now()) / 1000))}s</span>` : '<span class="pill good">up</span>';
+    if (k) {
+      tr.querySelector('.c-req').textContent = k.requests ?? '';
+      tr.querySelector('.c-500').textContent = k.injectedErrors ?? '';
+      tr.querySelector('.c-429').textContent = k.rateLimited ?? '';
+      tr.querySelector('.c-503').textContent = k.outageRejections ?? '';
+    }
+  }
+}
+
+// ── Overview ──────────────────────────────────────────────────────────────────────────────────────────────
+const WAITING = new Set(['AwaitingIopDisposition', 'AwaitingPlateReview']);
+function renderPipeline(p) {
+  if (!p || p.error) { $('bars').innerHTML = `<div class="err">Temporal unavailable: ${esc(p?.error)}</div>`; return; }
+  $('kpis').innerHTML = [
+    ['txnRunning', 'txn workflows running'], ['txnCompleted', 'txn workflows completed'],
+    ['txnFailed', 'failed / terminated'], ['batchesRunning', 'batch workflows running']]
+    .map(([k, l]) => `<div class="kpi"><b>${(p[k] ?? 0).toLocaleString()}</b><span>${l}</span></div>`).join('');
+  $('reviewCount').textContent = (p.inFlightByStatus?.AwaitingPlateReview ?? 0) + ' waiting';
+  const entries = Object.entries(p.inFlightByStatus || {});
+  const max = Math.max(1, ...entries.map(([, v]) => v));
+  $('bars').innerHTML = entries.map(([s, v]) =>
+    `<div class="bar"><span>${s}</span><div class="track"><div class="fill ${WAITING.has(s) ? 'wait' : ''}" style="width:${(v / max) * 100}%"></div></div><span class="num">${v.toLocaleString()}</span></div>`).join('');
+}
+
+function renderBatches(rows) {
+  if (!Array.isArray(rows)) { $('batches').innerHTML = `<tr><td colspan="10" class="err">Postgres unavailable: ${esc(rows?.error)}</td></tr>`; return; }
+  $('batches').innerHTML = rows.map(b => `<tr>
+    <td class="mono" title="${esc(b.file_name)}">${esc(b.batch_id)}</td>
+    <td><span class="pill ${b.status === 'ARCHIVED' ? 'good' : 'info'}">${esc(b.status)}</span></td>
+    <td class="num">${b.txn_count}</td><td class="num">${b.settled}</td>
+    <td class="num">${b.in_flight > 0 ? `<span class="pill warn">${b.in_flight}</span>` : 0}</td>
+    <td class="num">${b.paid}</td><td class="num">${b.invoiced}</td><td class="num">${b.iop}</td><td class="num">${b.written_off}</td>
+    <td class="num">${b.duplicate_posts_suppressed}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No batches yet - drop some files.</td></tr>';
+}
+
+function renderFileEvents(rows) {
+  if (!Array.isArray(rows)) return;
+  const cls = {ARCHIVED: 'good', QUARANTINED: 'bad', DUPLICATE: 'warn'};
+  $('fileEvents').innerHTML = rows.map(e => `<tr><td><span class="pill ${cls[e.event] || 'info'}">${esc(e.event)}</span></td>
+    <td class="mono">${esc(e.file_name)}</td></tr><tr><td></td><td class="muted" style="white-space:normal;font-size:12px">${esc(e.reason)}</td></tr>`).join('')
+    || '<tr><td class="muted">No file events yet.</td></tr>';
+}
+
+function renderOutcomes(rows) {
+  if (!Array.isArray(rows)) { $('outcomes').innerHTML = `<tr><td colspan="4" class="err">${esc(rows?.error)}</td></tr>`; return; }
+  $('outcomes').innerHTML = rows.map(o => `<tr><td>${esc(o.outcome)}</td><td class="num">${Number(o.count).toLocaleString()}</td>
+    <td class="num">${money(o.amount_cents)}</td><td class="num">${o.duplicate_posts_suppressed}</td></tr>`).join('');
+}
+
+function renderFiles(f) {
+  if (!f || f.error) return;
+  $('files').innerHTML = ['incoming', 'archive', 'quarantine', 'duplicates'].map(k =>
+    `<div title="${esc((f[k] || []).join('\n'))}"><b>${(f[k] || []).length}${(f[k] || []).length >= 25 ? '+' : ''}</b>${k}</div>`).join('');
+}
+
+async function refreshOverview() {
+  try {
+    const o = await api('/api/overview');
+    renderPipeline(o.pipeline); renderBatches(o.batches); renderFileEvents(o.fileEvents);
+    renderOutcomes(o.outcomes); renderChaos(o.chaos); renderFiles(o.files);
+    $('refreshed').textContent = 'updated ' + new Date().toLocaleTimeString();
+  } catch (e) { $('refreshed').textContent = 'console error: ' + e.message; }
+}
+
+async function refreshRecon() {
+  try {
+    const r = await api('/api/reconciliation');
+    if (r.error) { $('checks').innerHTML = `<li class="err">${esc(r.error)}</li>`; return; }
+    $('reconKpis').innerHTML = [
+      [r.gatewayApprovedCharges, 'gateway approved charges'], [r.ledgerPayments, 'ledger PAYMENT entries'],
+      [r.gatewayRetriesAbsorbed, 'gateway retries absorbed'], [r.ledgerDuplicatePostsSuppressed, 'ledger dup posts suppressed']]
+      .map(([v, l]) => `<div class="kpi"><b>${(v ?? 0).toLocaleString()}</b><span>${l}</span></div>`).join('');
+    $('checks').innerHTML = r.checks.map(c => `<li><span class="pill ${c.ok ? 'good' : (c.name.includes('credited') ? 'warn' : 'bad')}">${c.ok ? '✓' : (c.name.includes('credited') ? '…' : '✗')}</span> ${esc(c.name)} <span class="muted">- ${esc(c.detail)}</span></li>`).join('');
+  } catch (e) { $('checks').innerHTML = `<li class="err">${esc(e.message)}</li>`; }
+}
+
+// ── Plate review (human-in-the-loop) ─────────────────────────────────────────────────────────────────────
+const reviewCards = new Map();
+async function refreshReviews() {
+  let items;
+  try { items = await api('/api/reviews'); } catch (e) { return; }
+  if (!Array.isArray(items)) return;
+  const container = $('reviews');
+  const live = new Set(items.map(i => i.workflowId));
+  for (const [id, el] of reviewCards) if (!live.has(id) && !el.dataset.keep) { el.remove(); reviewCards.delete(id); }
+  for (const {workflowId, view} of items) {
+    if (reviewCards.has(workflowId)) { updateDeadline(reviewCards.get(workflowId), view); continue; }
+    const t = view.transaction;
+    const el = document.createElement('div');
+    el.className = 'review';
+    el.innerHTML = `<img alt="plate capture" src="/img/${encodeURIComponent(t.imageRef)}">
+      <div class="meta">${wfLink(workflowId)}<br>OCR read <b class="mono">${esc(t.plateState)}-${esc(t.plateNumber)}</b>
+        at <b>${Math.round((t.plateConfidence || 0) * 100)}%</b> · ${money(t.amountCents)} · ${esc(t.plazaId)} · <span class="deadline"></span></div>
+      <div class="row"><input class="state" maxlength="2" value="${esc(t.plateState)}"><input class="plate" maxlength="8" value="${esc(t.plateNumber)}">
+        <button class="primary">Confirm plate</button><button class="danger">Unreadable</button></div>
+      <div class="result"></div>`;
+    const [ok, bad] = el.querySelectorAll('button');
+    ok.onclick = () => submitReview(el, workflowId, true);
+    bad.onclick = () => submitReview(el, workflowId, false);
+    updateDeadline(el, view);
+    if (reviewCards.size === 0) container.innerHTML = '';
+    container.appendChild(el); reviewCards.set(workflowId, el);
+  }
+  if (reviewCards.size === 0) container.innerHTML = '<span class="muted">No plates awaiting review.</span>';
+}
+function updateDeadline(el, view) {
+  el.dataset.deadline = view.reviewDeadlineUtc;
+}
+setInterval(() => {
+  for (const el of reviewCards.values()) {
+    const d = el.querySelector('.deadline'); if (!d || !el.dataset.deadline) continue;
+    const s = Math.round((new Date(el.dataset.deadline) - Date.now()) / 1000);
+    d.innerHTML = s > 0 ? `SLA timer <b>${Math.floor(s / 60)}m ${s % 60}s</b>` : '<span class="err">SLA expired - workflow writes it off</span>';
+  }
+}, 1000);
+
+async function submitReview(el, workflowId, readable) {
+  const res = el.querySelector('.result');
+  const body = {reviewerId: 'ops-console-reviewer', readable,
+    plateState: el.querySelector('.state').value.trim().toUpperCase(), plateNumber: el.querySelector('.plate').value.trim().toUpperCase()};
+  res.innerHTML = '<span class="muted">sending Update…</span>';
+  try {
+    const r = await api(`/api/reviews/${encodeURIComponent(workflowId)}`, {method: 'POST', body: JSON.stringify(body)});
+    res.innerHTML = `<span class="pill good">accepted</span> ${esc(r.result?.resolution || r.message || '')}`;
+    el.dataset.keep = '1';
+    setTimeout(() => { el.remove(); reviewCards.delete(workflowId); if (!reviewCards.size) refreshReviews(); }, 5000);
+  } catch (e) { res.innerHTML = `<span class="pill bad">rejected by validator</span> <span class="err">${esc(e.message)}</span>`; }
+}
+
+async function autoReview() {
+  const r = await api('/api/reviews-auto', {method: 'POST'});
+  alert(`Submitted ${r.reviewed} plate reviews.`);
+}
+
+(async () => {
+  try { const c = await api('/api/config'); temporalUi = c.temporalUiUrl; ns = c.namespace; $('temporalLink').href = temporalUi + '/namespaces/' + ns + '/workflows'; } catch {}
+  buildChaosRows();
+  refreshOverview(); refreshRecon(); refreshReviews();
+  setInterval(refreshOverview, 2500); setInterval(refreshRecon, 5000); setInterval(refreshReviews, 4000);
+})();
+</script>
+</body>
+</html>

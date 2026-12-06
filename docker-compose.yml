@@ -1,0 +1,178 @@
+# ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+# Toll Authority transaction processing - Temporal demo.   Start with:  ./scripts/demo.sh up
+#
+#   temporal              Temporal dev server (SQLite file on a volume, so it survives restarts) + Web UI
+#   postgres              ledger + batch bookkeeping (toll schema)
+#   mock-services         simulated external systems + fault injection
+#   ops-console           control panel: faults, file drops, pipeline, reconciliation, plate review (HITL)
+#   worker-orchestrator   workflows only                       task queue: toll-orchestration
+#   worker-ingest         file download/validate/stage         task queue: toll-ingest
+#   worker-payments       payment gateway (server-side rate)   task queue: toll-payments
+#   worker-iop            IOP Hub submit/poll                  task queue: toll-iop
+#   worker-core           accounts/DMV/invoicing/ledger        task queue: toll-core
+#   bootstrap             one-shot: search attributes + polling Schedule
+#
+# Host ports come from .env (defaults avoid the usual 7233/8233/5432 in case they're already in use).
+# ════════════════════════════════════════════════════════════════════════════════════════════════════════════
+name: toll-demo
+
+x-dotnet-build: &dotnet-build
+  context: .
+  dockerfile: docker/Dockerfile
+
+x-worker-env: &worker-env
+  TEMPORAL_ADDRESS: temporal:7233
+  TEMPORAL_NAMESPACE: default
+  POSTGRES_CONNECTION: Host=postgres;Database=toll;Username=toll;Password=toll;Maximum Pool Size=40;GSS Encryption Mode=Disable
+  MOCK_SERVICES_URL: http://mock-services:8080
+  PROCESSING_PROFILE: ${PROCESSING_PROFILE:-demo}
+
+x-worker: &worker
+  image: toll-demo/worker:local
+  build:
+    <<: *dotnet-build
+    target: worker
+  restart: unless-stopped
+  # Give in-flight activities time to finish on `docker compose stop` (worker GracefulShutdownTimeout).
+  stop_grace_period: 40s
+  depends_on:
+    temporal: { condition: service_healthy }
+    postgres: { condition: service_healthy }
+    mock-services: { condition: service_healthy }
+
+services:
+  temporal:
+    image: temporalio/temporal:1.10.1
+    command:
+      - server
+      - start-dev
+      - --ip=0.0.0.0
+      - --db-filename=/home/temporal/temporal.db
+      # Demo-only throughput tuning for the single-shard SQLite dev server (WAL avoids an fsync per commit
+      # on WSL2/Docker volumes). Production uses PostgreSQL/Cassandra - see docs/self-hosted-temporal.md.
+      - --sqlite-pragma=journal_mode=wal
+      - --sqlite-pragma=synchronous=normal
+      - --search-attribute=BatchId=Keyword
+      - --search-attribute=TollStatus=Keyword
+      - --search-attribute=TxnKind=Keyword
+      - --search-attribute=AccountId=Keyword
+      - --log-level=warn
+    ports:
+      - "${TEMPORAL_GRPC_PORT:-17233}:7233"
+      - "${TEMPORAL_UI_PORT:-18233}:8233"
+    volumes:
+      - temporal-data:/home/temporal
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 5s
+
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: toll
+      POSTGRES_USER: toll
+      POSTGRES_PASSWORD: toll
+    command: ["postgres", "-c", "max_connections=300"]
+    ports:
+      - "${POSTGRES_PORT:-15432}:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U toll -d toll"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+
+  mock-services:
+    image: toll-demo/mock-services:local
+    build:
+      <<: *dotnet-build
+      target: mock
+    restart: unless-stopped
+    ports:
+      - "${MOCK_PORT:-18081}:8080"
+    volumes:
+      - mock-data:/data # batch files (ftp/) + external systems' records (externals/)
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  ops-console:
+    image: toll-demo/ops-console:local
+    build:
+      <<: *dotnet-build
+      target: console
+    restart: unless-stopped
+    ports:
+      - "${CONSOLE_PORT:-18080}:8080"
+    environment:
+      <<: *worker-env
+      TEMPORAL_UI_URL: http://localhost:${TEMPORAL_UI_PORT:-18233}
+    depends_on:
+      temporal: { condition: service_healthy }
+      mock-services: { condition: service_healthy }
+
+  worker-orchestrator:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      WORKER_ROLE: orchestrator
+      ORCH_MAX_CONCURRENT_WFT: "100"
+      ORCH_MAX_CACHED_WORKFLOWS: "5000"
+    ports:
+      - "19460-19463:9464" # Prometheus metrics (a range so the service can be scaled)
+
+  worker-ingest:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      WORKER_ROLE: ingest
+      INGEST_MAX_CONCURRENT: "2"
+
+  worker-payments:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      WORKER_ROLE: payments
+      PAYMENTS_MAX_CONCURRENT: "25"
+      # Global (server-enforced) dispatch rate for toll-payments. Keep below the gateway's contractual limit.
+      PAYMENTS_TQ_RATE_LIMIT: ${PAYMENTS_TQ_RATE_LIMIT:-20}
+    ports:
+      - "19470-19474:9464"
+
+  worker-iop:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      WORKER_ROLE: iop
+      IOP_MAX_CONCURRENT: "50"
+      IOP_TQ_RATE_LIMIT: ${IOP_TQ_RATE_LIMIT:-30}
+
+  worker-core:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      WORKER_ROLE: core
+      CORE_MAX_CONCURRENT: "100"
+
+  bootstrap:
+    <<: *worker
+    restart: "no"
+    environment:
+      <<: *worker-env
+      WORKER_ROLE: bootstrap
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-10}
+      POLL_MAX_FILES: "50"
+    depends_on:
+      temporal: { condition: service_healthy }
+
+volumes:
+  temporal-data:
+  pg-data:
+  mock-data:

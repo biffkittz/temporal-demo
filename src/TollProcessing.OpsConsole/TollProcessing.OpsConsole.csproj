@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- Demo control panel: fault toggles, file drops, live stats and the plate-review (human-in-the-loop) queue. -->
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <PackageReference Include="Dapper" Version="2.1.100" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TollProcessing.Core/TollProcessing.Core.csproj" />
+  </ItemGroup>
+</Project>

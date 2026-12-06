@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+  <!-- One image, many roles: WORKER_ROLE selects which task queue(s) this process polls. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
+    <PackageReference Include="Temporalio.Extensions.Hosting" Version="1.22.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../TollProcessing.Core/TollProcessing.Core.csproj" />
+  </ItemGroup>
+</Project>

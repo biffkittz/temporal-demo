@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- Stand-ins for the external systems (batch file service, payment gateway, invoicing,
+       accounts, DMV, IOP Hub) with per-service fault injection. Not part of the Temporal app. -->
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <PackageReference Include="Dapper" Version="2.1.100" />
+  </ItemGroup>
+</Project>

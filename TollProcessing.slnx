@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/TollProcessing.Core/TollProcessing.Core.csproj" />
+    <Project Path="src/TollProcessing.MockServices/TollProcessing.MockServices.csproj" />
+    <Project Path="src/TollProcessing.OpsConsole/TollProcessing.OpsConsole.csproj" />
+    <Project Path="src/TollProcessing.Worker/TollProcessing.Worker.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/TollProcessing.Tests/TollProcessing.Tests.csproj" />
+  </Folder>
+</Solution>

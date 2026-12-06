@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Workflows, activities, contracts and external-system clients shared by every worker role. -->
+  <ItemGroup>
+    <PackageReference Include="Temporalio" Version="1.22.0" />
+    <PackageReference Include="Npgsql" Version="10.0.4" />
+    <PackageReference Include="Dapper" Version="2.1.100" />
+    <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.15" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Ingest/TollBatch.xsd" LogicalName="TollBatch.xsd" />
+  </ItemGroup>
+</Project>
