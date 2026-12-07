@@ -29,7 +29,7 @@
 ## Logging
 
 - Use `Workflow.Logger` in workflows. It is **replay-safe**: no duplicate log lines when history is replayed. Use the injected `ILogger` or `ActivityExecutionContext.Current.Logger` in activities. The SDK attaches workflow ID, run ID, activity type and attempt as logging scopes.
-- In production, emit **JSON logs** (`AddJsonConsole` with scopes on) to the central log store, and include business keys (transaction ID, batch ID) in messages. The demo uses single-line console logs for readability.
+- In production, emit **JSON logs** (`AddJsonConsole` with scopes on) to the central log store, and include business keys (transaction ID, batch ID) in messages. Never log PII (plates, tag numbers, names, addresses): log storage is outside the payload codec. `TollTransactionWorkflow` logs only the transaction ID, status and timeline position; the note text is read through `GetView`. The demo uses single-line console logs for readability.
 - Log *decisions* and *anomalies*, not every call: "duplicate payment prevented", "duplicate ledger post suppressed", file quarantined with reason. Temporal history already records every call with inputs and outputs.
 
 ## Tracing

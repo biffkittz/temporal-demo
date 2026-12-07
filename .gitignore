@@ -7,3 +7,6 @@ TestResults/
 data/
 *.swp
 prompt
+
+# Presenter note cards (personal, not part of the deliverable)
+/PRESENTATION-NOTE-CARDS.pdf

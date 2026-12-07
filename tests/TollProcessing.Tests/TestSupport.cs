@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
 using Temporalio.Activities;
 using Temporalio.Api.Enums.V1;
 using Temporalio.Api.OperatorService.V1;
@@ -225,12 +226,12 @@ public static class TestData
     };
 
     /// <summary>Runs one worker per task queue (exactly like production routing) for the duration of the test.</summary>
-    public static async Task RunWithWorkersAsync(WorkflowEnvironment env, StubActivities stubs, Func<Task> test)
+    public static async Task RunWithWorkersAsync(WorkflowEnvironment env, StubActivities stubs, Func<Task> test, ILoggerFactory? logs = null)
     {
         using var cts = new CancellationTokenSource();
         var workers = TaskQueues.All.Select(queue =>
         {
-            var options = new TemporalWorkerOptions(queue).AddAllActivities(stubs);
+            var options = new TemporalWorkerOptions(queue) { LoggerFactory = logs }.AddAllActivities(stubs);
             if (queue == TaskQueues.Orchestration)
             {
                 options.AddWorkflow<FtpPollerWorkflow>().AddWorkflow<BatchFileWorkflow>().AddWorkflow<TollTransactionWorkflow>();
@@ -258,4 +259,28 @@ public static class TestData
             workers.ForEach(w => w.Dispose());
         }
     }
+}
+
+/// <summary>Collects every log line (message and exception) written by the workers it is given to.</summary>
+public sealed class CapturedLogs : ILoggerFactory, ILogger
+{
+    public ConcurrentQueue<string> Lines { get; } = new();
+
+    public ILogger CreateLogger(string categoryName) => this;
+
+    public void AddProvider(ILoggerProvider provider)
+    {
+    }
+
+    public void Dispose()
+    {
+    }
+
+    public IDisposable? BeginScope<TState>(TState state)
+        where TState : notnull => null;
+
+    public bool IsEnabled(LogLevel logLevel) => true;
+
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        Lines.Enqueue($"{formatter(state, exception)} {exception}");
 }

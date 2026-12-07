@@ -44,6 +44,19 @@ public class BatchFileParserTests
     public void Schema_violation_is_rejected() =>
         Assert.Contains("Schema validation", Assert.Throws<BatchValidationException>(() => BatchFileParser.Parse(Encoding.UTF8.GetBytes(Xml(amountAttr: "amount")))).Message);
 
+    // The schema only constrains elements in its own namespace. Before the fix, a root in any other namespace was
+    // validated laxly (a warning nobody saw), the parser then hit a NullReferenceException, and because that isn't a
+    // BatchValidationException the staging activity retried it forever instead of quarantining the file.
+    [Theory]
+    [InlineData("xmlns=\"urn:cta:toll-batch:v2\"")]
+    [InlineData("")]
+    public void Root_in_another_namespace_is_rejected_not_skipped(string xmlns)
+    {
+        var xml = Xml().Replace("xmlns=\"urn:cta:toll-batch:v1\"", xmlns);
+        var ex = Assert.Throws<BatchValidationException>(() => BatchFileParser.Parse(Encoding.UTF8.GetBytes(xml)));
+        Assert.Contains("root element", ex.Message);
+    }
+
     [Fact]
     public void Truncated_file_is_rejected()
     {

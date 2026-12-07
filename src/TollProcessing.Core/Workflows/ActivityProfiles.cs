@@ -10,6 +10,8 @@ namespace TollProcessing.Core.Workflows;
 /// caps a downstream Retry-After at it (a raw NextRetryDelay would bypass the policy). No MaximumAttempts on money-moving or
 /// ledger calls: per the agreed business rule we retry technical failures until the dependency recovers and
 /// alert on attempt counts/latency instead of silently giving up (correctness over liveness).
+/// Summaries are plain text in the UI and CLI, outside the payload codec's protection: never put a plate, tag number or
+/// name in one. Opaque IDs (transaction, account, submission) are fine.
 /// </summary>
 public static class ActivityProfiles
 {
@@ -42,6 +44,7 @@ public static class ActivityProfiles
         Summary = $"Validate + stage {fileName}",
     };
 
+    /// <summary>Moving a file and writing its audit event (toll-ingest). Quick and idempotent, so it simply retries until it works.</summary>
     public static ActivityOptions FileDisposition(string summary) => new()
     {
         TaskQueue = TaskQueues.Ingest,
@@ -50,6 +53,7 @@ public static class ActivityProfiles
         Summary = summary,
     };
 
+    /// <summary>The batch workflow's cheap Postgres reads and status updates (toll-core).</summary>
     public static ActivityOptions Bookkeeping(string? summary = null) => new()
     {
         TaskQueue = TaskQueues.Core,
@@ -58,6 +62,7 @@ public static class ActivityProfiles
         Summary = summary,
     };
 
+    /// <summary>Accounts and DMV lookups (toll-core): 10 s per attempt; a malformed request (InvalidRequest) is not retried.</summary>
     public static ActivityOptions Lookup(string summary) => new()
     {
         TaskQueue = TaskQueues.Core,
@@ -79,6 +84,7 @@ public static class ActivityProfiles
         Summary = summary,
     };
 
+    /// <summary>Sending an invoice (toll-core). No attempt limit: the idempotency key makes every retry the same invoice.</summary>
     public static ActivityOptions Invoice(string summary) => new()
     {
         TaskQueue = TaskQueues.Core,
@@ -107,9 +113,9 @@ public static class ActivityProfiles
     public static ActivityOptions IopDisposition(ProcessingPolicy policy, string summary) => new()
     {
         TaskQueue = TaskQueues.Iop,
-        StartToCloseTimeout = TimeSpan.FromSeconds(15),
-        ScheduleToCloseTimeout = policy.IopDispositionDeadline,
-        RetryPolicy = Retry(policy.IopDispositionPollInterval, policy.IopDispositionPollInterval, 1f, ErrorTypes.InvalidRequest),
+        StartToCloseTimeout = TimeSpan.FromSeconds(15), // every activity attempt gets 15s to close
+        ScheduleToCloseTimeout = policy.IopDispositionDeadline, // the overall activity runs for up to 14 days, polling every 15 mins
+        RetryPolicy = Retry(policy.IopDispositionPollInterval, policy.IopDispositionPollInterval, 1f, ErrorTypes.InvalidRequest), // notice backoff 1.0: fixed interval polling, no exponential backoff
         Summary = summary,
     };
 
@@ -126,6 +132,7 @@ public static class ActivityProfiles
         Summary = summary,
     };
 
+    /// <summary>Ledger posting (toll-core). No attempt limit: a charge already taken must always be credited.</summary>
     public static ActivityOptions Ledger(string summary) => new()
     {
         TaskQueue = TaskQueues.Core,

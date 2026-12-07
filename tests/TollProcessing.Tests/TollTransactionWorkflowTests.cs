@@ -86,6 +86,39 @@ public class TollTransactionWorkflowTests(DevServerFixture fx)
         Assert.Equal("DMV:TX-ABC1234", outcome.AccountRef);
     }
 
+    // Activity summaries are plain text in the UI and CLI, and worker logs go to central logging: neither is covered by
+    // the payload codec, so neither may carry a plate, tag number or name.
+    [Theory(Timeout = 60_000)]
+    [InlineData(true)] // DMV owner found: toll-by-mail invoice
+    [InlineData(false)] // no DMV registration: written off
+    public async Task Summaries_and_logs_never_show_a_plate_tag_number_or_owner_name(bool dmvOwnerFound)
+    {
+        var stubs = new StubActivities { TransponderAccount = null, PlateAccount = null };
+        if (!dmvOwnerFound)
+        {
+            stubs.Owner = null;
+        }
+
+        var txn = TestData.Txn(transponder: "CTA-9999999", agency: "CTA");
+        var input = new TollTransactionInput(txn, TestData.Policy);
+        var options = Options();
+        var logs = new CapturedLogs();
+        await TestData.RunWithWorkersAsync(fx.Env, stubs, () => fx.Env.Client.ExecuteWorkflowAsync((TollTransactionWorkflow wf) => wf.RunAsync(input), options), logs);
+
+        var history = await fx.Env.Client.GetWorkflowHandle(options.Id!).FetchHistoryAsync();
+        var summaries = history.Events.Select(e => e.UserMetadata?.Summary?.Data.ToStringUtf8()).OfType<string>().ToList();
+        Assert.Single(stubs.DmvLookups); // the whole plate path ran
+        Assert.Equal(dmvOwnerFound ? 5 : 4, summaries.Count); // tag, plate and DMV lookups, then [invoice +] ledger
+        Assert.Contains(logs.Lines, l => l.Contains($"[{txn.TransactionId}] {TxnStatuses.DmvLookup}")); // the workflow's own lines were captured
+        Assert.All(summaries.Concat(logs.Lines), s =>
+        {
+            Assert.DoesNotContain("CTA-9999999", s);
+            Assert.DoesNotContain("ABC1234", s);
+            Assert.DoesNotContain("Pat Doe", s);
+            Assert.DoesNotContain("1 Main St", s);
+        });
+    }
+
     // ── IOP disposition deadline ────────────────────────────────────────────────────────────────────────────
     // Real dev server, real retry semantics: when the next poll would land past ScheduleToClose, the server fails
     // the activity with RetryState=Timeout wrapping the LAST attempt's failure (not a TimeoutFailureException).

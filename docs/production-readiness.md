@@ -1,7 +1,5 @@
 # Production readiness design
 
-*About 2 pages. This is the plan for taking the toll workflows from this demo to production.*
-
 ## 1. Deploying and scaling workers
 
 - **One image, five deployments.** The image is built once per commit (`docker/Dockerfile`, target `worker`). On Kubernetes, each role (`orchestrator`, `ingest`, `payments`, `iop`, `core`) is its own Deployment, selected by `WORKER_ROLE`. Each has its own resource profile:
@@ -28,7 +26,7 @@
 | Ledger DB outage; crash after commit | Charge result is durable in history; unlimited ledger retries; PK/UNIQUE plus `ON CONFLICT` | `scenario.sh lost-credits` |
 | IOP Hub planned window (8h) or flakiness | Separate queue; `Retry-After` → `NextRetryDelay` + jitter, clamped to the activity's `MaximumInterval` (an early end is noticed within 10 min); retry-as-poll with a deadline | `scenario.sh iop-maintenance` |
 | Gateway throttling (429), holiday surge | Server-side task-queue rate limit; `Retry-After` honored; backlog lives in Temporal | `scenario.sh rate-limit` |
-| Corrupt, truncated or invalid files | SHA-256 sidecar, XSD and trailer checks → **non-retryable** error types → quarantine plus an audit event | `scenario.sh bad-files` |
+| Corrupt, truncated or invalid files | SHA-256 sidecar, XSD (root namespace included) and trailer checks → **non-retryable** error types → quarantine plus an audit event | `scenario.sh bad-files`, parser tests |
 | Duplicate, renamed or conflicting files | Content-hash workflow ID plus a durable Postgres claim (outlives retention) | `scenario.sh bad-files` |
 | Worker crash, OOM, redeploy; Temporal restart | Stateless workers; heartbeats (ingest) detect a dead worker in 30s; state lives in history | `scenario.sh worker-crash` |
 | Human never reviews a plate | Durable SLA timer → audited write-off | `scenario.sh plate-review`; time-skipping test |

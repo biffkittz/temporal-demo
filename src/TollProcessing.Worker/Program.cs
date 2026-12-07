@@ -103,7 +103,7 @@ if (all || settings.Roles.Contains("payments"))
         .ConfigureOptions(o =>
         {
             o.MaxConcurrentActivities = settings.Int("PAYMENTS_MAX_CONCURRENT", 50);
-            o.MaxTaskQueueActivitiesPerSecond = settings.Double("PAYMENTS_TQ_RATE_LIMIT", 20);
+            o.MaxTaskQueueActivitiesPerSecond = settings.Double("PAYMENTS_TQ_RATE_LIMIT", 20); // update this to match the API's contractual rate limit
             o.GracefulShutdownTimeout = TimeSpan.FromSeconds(20);
         });
 }

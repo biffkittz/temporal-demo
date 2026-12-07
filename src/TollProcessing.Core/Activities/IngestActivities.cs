@@ -9,20 +9,31 @@ using TollProcessing.Core.Models;
 namespace TollProcessing.Core.Activities;
 
 /// <summary>
-/// Runs on <see cref="TaskQueues.Ingest"/>: memory/IO-heavy work, deliberately low concurrency per worker.
+/// The file side of the pipeline. Registered by the <c>ingest</c> worker role and run on
+/// <see cref="TaskQueues.Ingest"/> (toll-ingest): memory/IO-heavy work, deliberately low concurrency per worker.
+///
+/// About activities in general: they are ordinary .NET methods, so unlike workflow code they may do I/O, read the
+/// clock and call other systems. Temporal runs each one AT LEAST once (a worker can finish the work and die before
+/// reporting it), so every activity here is safe to repeat; the comments say how. Timeouts and retry policies are set
+/// by the calling workflow (<see cref="Workflows.ActivityProfiles"/>), not here.
 /// </summary>
 public class IngestActivities(FileServiceClient files, BatchRepository batches, ILogger<IngestActivities> logger)
 {
     private const int StageChunkSize = 500;
 
+    /// <summary>
+    /// Called by FtpPollerWorkflow on every poll. Lists files in incoming/ whose .sha256 sidecar exists (the sender
+    /// writes it last, so it means "upload complete"), up to <c>MaxFiles</c>. Read-only, so a retry is harmless.
+    /// </summary>
     [Activity("Ingest.ListReadyFiles")]
     public Task<IReadOnlyList<ReadyFile>> ListReadyFilesAsync(ListReadyFilesRequest request) =>
         files.ListReadyAsync(FileFolders.Incoming, request.MaxFiles, ActivityExecutionContext.Current.CancellationToken);
 
     /// <summary>
-    /// Download → verify SHA-256 → XSD + semantic validation → claim (dedup) → stage rows in Postgres.
-    /// Corrupt/invalid content fails NON-retryably (retrying can't fix bytes); transient IO fails retryably.
-    /// Long-running, so it heartbeats its progress and resumes from the last heartbeat on retry.
+    /// Called once by BatchFileWorkflow. Download → verify SHA-256 → XSD + semantic validation → claim (dedup) →
+    /// stage rows in Postgres. Corrupt/invalid content fails NON-retryably (retrying can't fix bytes); transient IO
+    /// fails retryably. Long-running, so it heartbeats its progress and resumes from the last heartbeat on retry.
+    /// Returns only a summary (batch ID, counts, totals): the rows stay in Postgres, out of workflow history.
     /// </summary>
     [Activity("Ingest.StageBatchFile")]
     public async Task<StageBatchResult> StageBatchFileAsync(StageBatchRequest request)
@@ -30,9 +41,13 @@ public class IngestActivities(FileServiceClient files, BatchRepository batches, 
         var ctx = ActivityExecutionContext.Current;
         var ct = ctx.CancellationToken;
 
+        // 1. Download the whole file. Heartbeat right away: the 30-second heartbeat timeout is how Temporal notices
+        //    a dead ingest worker long before the 10-minute StartToClose would.
         var content = await files.DownloadAsync(FileFolders.Incoming, request.FileName, ct);
         ctx.Heartbeat(0);
 
+        // 2. Integrity: recompute the SHA-256 and compare it with the sidecar's. A mismatch means corrupt or
+        //    truncated bytes. No retry can fix that, so fail with a NON-retryable error → the workflow quarantines the file.
         var actualSha = BatchFileParser.Sha256Hex(content);
         if (!string.Equals(actualSha, request.DeclaredSha256, StringComparison.OrdinalIgnoreCase))
         {
@@ -42,6 +57,8 @@ public class IngestActivities(FileServiceClient files, BatchRepository batches, 
                 nonRetryable: true);
         }
 
+        // 3. Structure and content: XSD (root namespace included), trailer count and total, seq continuity, unique
+        //    IDs. Any problem → non-retryable InvalidBatchFile → quarantine.
         ParsedBatch batch;
         try
         {
@@ -52,6 +69,12 @@ public class IngestActivities(FileServiceClient files, BatchRepository batches, 
             throw new ApplicationFailureException($"{request.FileName}: {ex.Message}", ErrorTypes.InvalidBatchFile, nonRetryable: true);
         }
 
+        // 4. Claim the file in Postgres (toll.batch_files: content_sha256 UNIQUE, batch_id primary key).
+        //    Claimed   = content never seen before: carry on.
+        //    Resumed   = content claimed earlier but still STAGED (an earlier attempt died part-way): carry on.
+        //    Duplicate = content already dispatched/archived (a renamed re-drop, or a re-drop after Temporal's
+        //                retention) → the workflow moves it to duplicates/.
+        //    Conflict  = same batch ID but DIFFERENT content → non-retryable, needs a human.
         var claim = await batches.ClaimAsync(batch, actualSha, request.FileName, ctx.Info.WorkflowId ?? "n/a", ct);
         switch (claim.Outcome)
         {
@@ -65,6 +88,8 @@ public class IngestActivities(FileServiceClient files, BatchRepository batches, 
                     nonRetryable: true);
         }
 
+        // 5. Stage the rows: bulk-insert 500 at a time (one SQL statement per chunk, ON CONFLICT DO NOTHING), and
+        //    heartbeat the number of rows done after each chunk.
         // Resume from the last heartbeat if a previous attempt died part-way (inserts are idempotent anyway).
         var start = ctx.Info.HeartbeatDetails.Count > 0 ? await ctx.Info.HeartbeatDetailAtAsync<int>(0) : 0;
         for (var i = start; i < batch.Transactions.Count; i += StageChunkSize)
@@ -74,11 +99,16 @@ public class IngestActivities(FileServiceClient files, BatchRepository batches, 
             ctx.Heartbeat(i + chunk.Count);
         }
 
+        // Logged once per ATTEMPT (activities are not replayed, but a retried attempt logs again).
         logger.LogInformation("Staged batch {BatchId} from {File}: {Count} txns ({Claim})", batch.BatchId, request.FileName, batch.Transactions.Count, claim.Outcome);
         return new StageBatchResult(StageOutcome.Staged, batch.BatchId, batch.PlazaId, batch.Transactions.Count, batch.TotalAmountCents, null);
     }
 
-    /// <summary>Move the file to archive/quarantine/duplicates and write the audit event. Both steps are idempotent.</summary>
+    /// <summary>
+    /// Called by BatchFileWorkflow at the end: archive/ after dispatch, quarantine/ for a bad file, duplicates/ for a
+    /// repeat. Move the file to archive/quarantine/duplicates and write the audit event. Both steps are idempotent: the
+    /// move succeeds if the file is already there, and the audit insert ignores a repeat (ON CONFLICT DO NOTHING).
+    /// </summary>
     [Activity("Ingest.DispositionFile")]
     public async Task DispositionFileAsync(FileDispositionRequest request)
     {

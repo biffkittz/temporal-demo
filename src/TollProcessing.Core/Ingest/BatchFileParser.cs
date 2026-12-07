@@ -14,7 +14,8 @@ public sealed record ParsedBatch(string BatchId, string PlazaId, DateTimeOffset 
 /// <summary>
 /// Validates and parses a batch file. Three independent integrity gates:
 ///  1. SHA-256 of the bytes must equal the producer's sidecar (catches truncation / transport corruption).
-///  2. XSD validation (catches structurally wrong files). DTDs are prohibited (XXE hardening).
+///  2. XSD validation (catches structurally wrong files, and a root in another namespace or schema version).
+///     DTDs are prohibited (XXE hardening).
 ///  3. Semantic checks: trailer count + total, seq continuity, unique ids (catches "valid XML, wrong data").
 /// </summary>
 public static class BatchFileParser
@@ -34,6 +35,9 @@ public static class BatchFileParser
             ValidationType = ValidationType.Schema,
             Schemas = Schemas.Value,
         };
+        // Content the schema set has no declaration for (e.g. a root in another namespace) is validated laxly:
+        // skipped, with only a warning. Report warnings too, so the handler below treats them as failures.
+        settings.ValidationFlags |= XmlSchemaValidationFlags.ReportValidationWarnings;
         var errors = new List<string>();
         settings.ValidationEventHandler += (_, e) =>
         {
@@ -50,6 +54,13 @@ public static class BatchFileParser
         catch (XmlException ex)
         {
             throw new BatchValidationException($"Malformed XML: {ex.Message}");
+        }
+
+        // Checked before the schema errors so a different format or schema version gets a clear message.
+        var expectedRoot = Ns + "TollBatch";
+        if (doc.Root!.Name != expectedRoot)
+        {
+            throw new BatchValidationException($"Unexpected root element {doc.Root.Name}; expected {expectedRoot} (wrong file format or schema version)");
         }
 
         if (errors.Count > 0)

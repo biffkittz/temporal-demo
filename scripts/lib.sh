@@ -2,7 +2,8 @@
 # ════════════════════════════════════════════════════════════════════════════════════════════════════════════
 # lib.sh - shared helpers sourced by the other demo scripts. Not meant to be run directly.
 #
-# Requirements on the host: bash, docker (with compose v2), curl. python3 is used only to pretty-print JSON.
+# Requirements on the host: bash, docker (with compose v2), curl, and python3 3.12+ to format output.
+# scripts/doctor.sh checks all of them.
 # Everything Temporal-related runs the `temporal` CLI *inside* the temporal container, so you don't need the
 # CLI installed locally.
 # ════════════════════════════════════════════════════════════════════════════════════════════════════════════
