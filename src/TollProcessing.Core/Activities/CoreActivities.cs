@@ -103,7 +103,7 @@ public class InvoiceActivities(InvoicingClient invoicing)
 }
 
 /// <summary>Runs on <see cref="TaskQueues.Iop"/> so hub outages only ever consume IOP worker slots.</summary>
-public class IopActivities(IopHubClient hub)
+public class IopActivities(IopHubClient hub, ILogger<IopActivities> logger)
 {
     /// <summary>
     /// Submits a read from another agency's tag to the IOP Hub, which forwards it to the tag's home agency. Returns
@@ -120,12 +120,13 @@ public class IopActivities(IopHubClient hub)
     /// Retries don't add history events, so a 14-day wait costs a handful of events instead of thousands.
     /// The workflow calls it with two profiles: IopDisposition (poll every 15 min for up to 14 days) and
     /// IopFinalDispositionCheck (one answer after the deadline, where "pending" is final).
+    /// Returns only "Accepted" or "Rejected": the workflow reads anything that isn't accepted as a rejection.
     /// </summary>
     [Activity("Iop.GetDisposition")]
     public async Task<IopDisposition> GetDispositionAsync(string submissionId)
     {
         var disposition = await hub.GetDispositionAsync(submissionId, ActivityExecutionContext.Current.CancellationToken);
-        if (string.Equals(disposition.Status, "Pending", StringComparison.OrdinalIgnoreCase))
+        if (Is(disposition, "Pending"))
         {
             // Benign: an expected "not yet", kept out of error logs and failure metrics.
             throw new ApplicationFailureException(
@@ -134,7 +135,23 @@ public class IopActivities(IopHubClient hub)
                 category: Temporalio.Api.Enums.V1.ApplicationErrorCategory.Benign);
         }
 
-        return disposition;
+        if (Is(disposition, "Accepted") || Is(disposition, "Rejected"))
+        {
+            return disposition;
+        }
+
+        // Anything else ("InReview", "", a renamed field) is NOT an answer. Passing it on would make it a rejection,
+        // which bills the plate owner for a toll the home agency may still pay. Fail closed instead: a retryable,
+        // NON-benign failure, so polling carries on (and after the deadline the final check keeps asking) while error
+        // logs and failure metrics get someone to look. Once the mapping is fixed and deployed, the next retry runs
+        // the new code: no workflow needs a reset.
+        var status = disposition.Status is null ? "(missing)" : $"\"{(disposition.Status.Length > 40 ? disposition.Status[..40] + "…" : disposition.Status)}\"";
+        logger.LogError("IOP Hub sent an unrecognized disposition status {Status} for {SubmissionId}; not treated as an answer", status, submissionId);
+        throw new ApplicationFailureException(
+            $"IOP Hub sent an unrecognized disposition status {status} for {submissionId} (expected Pending, Accepted or Rejected); not treated as an answer",
+            ErrorTypes.UnexpectedIopStatus);
+
+        static bool Is(IopDisposition d, string status) => string.Equals(d.Status, status, StringComparison.OrdinalIgnoreCase);
     }
 }
 

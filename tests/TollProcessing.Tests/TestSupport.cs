@@ -82,6 +82,7 @@ public enum HubReply
     Pending,
     Maintenance,
     Hang,
+    Unexpected,
 }
 
 /// <summary>
@@ -162,6 +163,8 @@ public sealed class StubActivities
             case HubReply.Maintenance:
                 throw new ApplicationFailureException(
                     "IOP Hub unavailable (HTTP 503, maintenance)", ErrorTypes.ServiceInMaintenance, nextRetryDelay: IopMaintenanceRetryAfter);
+            case HubReply.Unexpected:
+                throw new ApplicationFailureException("IOP Hub sent an unrecognized disposition status \"InReview\"", ErrorTypes.UnexpectedIopStatus);
             case HubReply.Hang:
                 await Task.Delay(IopHangFor, ctx.CancellationToken);
                 throw new HttpRequestException("IOP Hub did not respond");

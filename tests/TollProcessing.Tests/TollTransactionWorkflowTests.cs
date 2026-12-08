@@ -172,6 +172,23 @@ public class TollTransactionWorkflowTests(DevServerFixture fx)
     }
 
     [Fact(Timeout = 60_000)]
+    public async Task Unrecognized_hub_status_is_never_a_rejection_even_at_the_deadline()
+    {
+        // Review finding 1.6: any status other than Pending/Accepted used to count as a rejection, so the plate
+        // owner was invoiced. Now it is retried like an outage: every poll before the deadline gets "InReview",
+        // and the final check asks until the hub gives a real answer.
+        var stubs = new StubActivities();
+        stubs.IopHub = _ => stubs.IopDispositionActivities < 2 ? HubReply.Unexpected : HubReply.Answer;
+
+        var outcome = await RunAsync(stubs, IopTxn, IopDeadline(3));
+
+        Assert.Equal(TxnOutcome.IopReceivable, outcome.Outcome);
+        Assert.Equal(TxnOutcome.IopReceivable, Assert.Single(stubs.Ledger).Outcome); // nobody invoiced
+        Assert.Equal(2, stubs.IopDispositionActivities); // polling + the final check
+        Assert.True(stubs.IopDispositionCalls > 2, $"only {stubs.IopDispositionCalls} polls: the unknown status should have been retried");
+    }
+
+    [Fact(Timeout = 60_000)]
     public async Task Poll_hanging_when_the_deadline_passes_gets_a_final_check()
     {
         // The ActivityTaskTimedOut(ScheduleToClose) shape: the 3rd poll is still running when the deadline passes.
@@ -212,6 +229,47 @@ public class TollTransactionWorkflowTests(DevServerFixture fx)
             await Assert.ThrowsAnyAsync<TemporalException>(() =>
                 handle.ExecuteUpdateAsync(wf => wf.SubmitPlateReviewAsync(new PlateReviewDecision("rev-2", false, null, null))));
         });
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task Write_off_after_a_reviewer_correction_is_recorded_against_the_corrected_plate()
+    {
+        // Review finding 1.7: the detail named the reviewer's plate but the ledger reference kept the camera's misread
+        // (UNBILLED:TX-A8C1234), putting the unbilled toll on another vehicle's balance.
+        var stubs = new StubActivities { PlateAccount = null, Owner = null }; // no account, no DMV registration
+        var txn = TestData.Txn(plate: "A8C1234", confidence: 0.62);
+
+        await TestData.RunWithWorkersAsync(fx.Env, stubs, async () =>
+        {
+            var handle = await fx.Env.Client.StartWorkflowAsync(
+                (TollTransactionWorkflow wf) => wf.RunAsync(new TollTransactionInput(txn, TestData.Policy)),
+                Options());
+            await WaitForStatusAsync(handle, TxnStatuses.AwaitingPlateReview);
+            await handle.ExecuteUpdateAsync(wf => wf.SubmitPlateReviewAsync(new PlateReviewDecision("rev-1", true, "ABC1234", "TX")));
+
+            var outcome = await handle.GetResultAsync();
+            var posted = Assert.Single(stubs.Ledger);
+            Assert.Equal(TxnOutcome.WrittenOff, outcome.Outcome);
+            Assert.Equal("UNBILLED:TX-ABC1234", posted.AccountRef);
+            Assert.Equal("UNBILLED:TX-ABC1234", outcome.AccountRef);
+            Assert.Equal("No DMV registration found for TX-ABC1234", posted.Detail);
+            Assert.Equal("A8C1234", posted.Transaction.PlateNumber); // the camera's read is still on the transaction
+        });
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task Interop_rejection_without_a_full_plate_keeps_the_agency_reason()
+    {
+        // A plate number without a state can't be billed. The batch schema makes this impossible today; if it ever
+        // happens, the write-off must still say why the home agency rejected the read.
+        var stubs = new StubActivities { IopStatus = "Rejected" };
+        var txn = TestData.Txn(transponder: "NTA-0000042", agency: "NTA") with { PlateState = null };
+
+        var outcome = await RunAsync(stubs, txn);
+
+        Assert.Equal(TxnOutcome.WrittenOff, outcome.Outcome);
+        Assert.Equal("Home agency NTA rejected the read: Tag not valid at home agency", outcome.Detail);
+        Assert.Equal("UNBILLED:NTA-0000042", outcome.AccountRef);
     }
 
     private static async Task WaitForStatusAsync(WorkflowHandle<TollTransactionWorkflow> handle, string status)

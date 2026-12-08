@@ -115,7 +115,7 @@ Thresholds are in [docs/observability.md](docs/observability.md).
   - `temporal_workflow_failed` > 0. No business path ends in a failed workflow, so any failure is a bug (runbook entry 11).
   - Workflow-task schedule-to-start p95 > 1 s for 5 min.
 - **Activity backlog:** `temporal_activity_schedule_to_start_latency` per queue. Payments queues by design, so alert on backlog *age* > 15 min. Suppress IOP alerts during announced windows.
-- **Activity failures:** `temporal_activity_execution_failed` by `activity_type`. It has no error-type label, so use logs for that. Pending polls are *Benign*, so they stay out of failure metrics.
+- **Activity failures:** `temporal_activity_execution_failed` by `activity_type`. It has no error-type label, so use logs for that. Alert on any `UnexpectedIopStatus` (the IOP Hub sent a disposition status we don't recognize; runbook entry 14). Pending polls are *Benign*, so they stay out of failure metrics.
 - **Capacity:** `temporal_worker_task_slots_available` = 0, sustained; sticky-cache hit rate < 90%.
 - **Rollouts:** a role whose new build doesn't become Current, or an orchestrator build still Draining hours later (a stuck pinned batch).
 - **Business:** page on any `toll.invariant_violations` row, an approved charge not credited within 1 hour, or a `BatchFileWorkflow` ending with `TollStatus='Missing'` (a file vanished unprocessed; runbook entry 12). Alert on a batch still `Staging` 30 minutes after it started: staging retries without limit, so a cause that persists (a stalling link, a file too big for one attempt) never fails the workflow (runbook entry 13). Track the review queue, the oldest IOP wait, write-offs by reason, and the rate of `post_attempts > 1`.

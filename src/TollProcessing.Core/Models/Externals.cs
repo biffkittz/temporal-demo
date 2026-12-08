@@ -41,7 +41,10 @@ public sealed record IopSubmitRequest(
 
 public sealed record IopSubmission(string SubmissionId, bool Replayed);
 
-/// <summary>Status is "Accepted" or "Rejected" (pending is surfaced as a retryable DispositionPending failure).</summary>
+/// <summary>
+/// Status is "Accepted" or "Rejected". Iop.GetDisposition turns "Pending" into a retryable DispositionPending failure
+/// and any other value into a retryable UnexpectedIopStatus failure, so the workflow never sees anything else.
+/// </summary>
 public sealed record IopDisposition(string SubmissionId, string Status, string? Reason)
 {
     public bool Accepted => string.Equals(Status, "Accepted", StringComparison.OrdinalIgnoreCase);

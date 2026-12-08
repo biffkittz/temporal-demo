@@ -62,7 +62,7 @@ Details are in [observability.md](observability.md). The short list:
 - `temporal_workflow_task_schedule_to_start_latency` p95 > 1s for 5 min → **page**: orchestrator under-provisioned.
 - `temporal_activity_schedule_to_start_latency{task_queue}` beyond the SLO per queue. Payments is expected to queue at the rate limit, so alert on *age* (> 15 min). IOP is expected to queue during announced windows, so suppress during them.
 - `temporal_workflow_task_execution_failed` > 0 (especially non-determinism, `TMPRL1100`) → **page**: a deploy broke replay. Roll back.
-- `temporal_activity_execution_failed{activity_type, error_type}` rate by type, e.g. `RateLimited`, `ServiceInMaintenance`, `InvalidRequest` (any non-zero → ticket).
+- `temporal_activity_execution_failed{activity_type, error_type}` rate by type, e.g. `RateLimited`, `ServiceInMaintenance`, `InvalidRequest` (any non-zero → ticket). `UnexpectedIopStatus` (an IOP disposition status we don't recognize) → **alert** (runbook entry 14).
 - `temporal_worker_task_slots_available == 0` sustained; sticky cache hit rate < 90%.
 - **Business:** reconciliation breaks (`toll.invariant_violations` rows, approved charge not credited after 1h, a batch file ending `Missing`) → **page**. A batch file still `Staging` 30 min after it started → **alert** (staging retries without limit; runbook entry 13). Also: count of `AwaitingPlateReview` (staffing), age of oldest `AwaitingIopDisposition`, write-off rate, `post_attempts > 1` rate.
 

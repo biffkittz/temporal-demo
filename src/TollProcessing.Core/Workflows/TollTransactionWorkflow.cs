@@ -71,6 +71,9 @@ public partial class TollTransactionWorkflow
 
     private TollTransaction Txn => input.Transaction;
 
+    /// <summary>The camera read a full plate (state and number): someone can be billed from it.</summary>
+    private bool HasPlate => Txn.PlateNumber is not null && Txn.PlateState is not null;
+
     /// <summary>Business knobs (deadlines, thresholds) arrive as INPUT, never read from config here, so replay is deterministic.</summary>
     private ProcessingPolicy Policy => input.Policy;
 
@@ -216,6 +219,8 @@ public partial class TollTransactionWorkflow
             disposition = lateDisposition;
         }
 
+        // Iop.GetDisposition returns only Accepted or Rejected (any other status fails and is retried), so "not
+        // accepted" below really means the home agency rejected the read.
         if (disposition.Accepted)
         {
             // Accepted: the home agency pays through IOP clearing. Record a receivable against that agency.
@@ -232,7 +237,7 @@ public partial class TollTransactionWorkflow
         // plate image instead. Workflows that already passed this point under v1 replay the old branch
         // (Patched() returns false when the marker is absent from history); new executions take the new one.
         // Lifecycle: deploy with Patched → once no v1 executions remain, switch to DeprecatePatch → remove.
-        if (Workflow.Patched(Patches.IopRejectedBillPlateOwner) && Txn.PlateNumber is not null)
+        if (Workflow.Patched(Patches.IopRejectedBillPlateOwner) && HasPlate)
         {
             Note($"Home agency {Txn.TransponderAgency} rejected the read ({disposition.Reason}); billing the plate owner instead");
             return await ProcessPlateAsync();
@@ -257,7 +262,8 @@ public partial class TollTransactionWorkflow
         // Technical failure: the hub could not be ASKED when the deadline hit - a maintenance 503 or 5xx on the last
         // poll (Retry-After is capped at the poll interval, so polling still runs to the deadline), or a hung poll. An outage
         // is not an answer. Same rule as payments: retry technical failures until the dependency recovers; only a
-        // business answer drives a business outcome. So ask once more when the hub is back.
+        // business answer drives a business outcome. So ask once more when the hub is back. The same goes for a last
+        // poll that got a status we don't recognize (UnexpectedIopStatus): that is not an answer either.
         // Patched: before this change, the hanging-poll shape was written off straight away. Those executions must
         // replay that way (no marker → false); everything that reaches this point from now on gets the final check.
         if (!Workflow.Patched(Patches.IopDeadlineFinalCheck))
@@ -266,7 +272,7 @@ public partial class TollTransactionWorkflow
         }
 
         var lastFailure = expired.InnerException is ApplicationFailureException app ? app.ErrorType : expired.InnerException?.GetType().Name;
-        Note($"Disposition deadline reached while the IOP Hub was unreachable ({lastFailure}); final check once it is reachable");
+        Note($"Disposition deadline reached without a usable answer from the IOP Hub ({lastFailure}); final check until it gives one");
         try
         {
             // ── Activity: Iop.GetDisposition again, with a different profile (IopFinalDispositionCheck) ──────────
@@ -350,7 +356,8 @@ public partial class TollTransactionWorkflow
             ActivityProfiles.Lookup($"DMV owner lookup ({state})"));
         if (owner is null)
         {
-            return await WriteOffAsync($"No DMV registration found for {state}-{plate}");
+            // Recorded against the plate we looked up: the reviewer's corrected read when there was a review.
+            return await WriteOffAsync($"No DMV registration found for {state}-{plate}", $"{state}-{plate}");
         }
 
         ResolveReview($"Registered owner found via DMV ({owner.OwnerName}); toll-by-mail invoice", $"DMV:{state}-{plate}");
@@ -415,14 +422,21 @@ public partial class TollTransactionWorkflow
         return await PostToLedgerAsync(TxnOutcome.Invoiced, accountRef, invoice.InvoiceId, detail, TxnStatuses.Invoiced);
     }
 
-    /// <summary>Nobody can be billed: post an audited write-off with the reason, instead of silently dropping the toll.</summary>
-    private Task<TransactionOutcome> WriteOffAsync(string reason)
+    /// <summary>
+    /// Nobody can be billed: post an audited write-off with the reason, instead of silently dropping the toll.
+    /// <paramref name="plate"/> ("TX-ABC1234") is the plate actually looked up, which after a review is the reviewer's
+    /// corrected read, not the camera's. Without it, the camera's read is used (the toll stays attributed to it).
+    /// </summary>
+    private Task<TransactionOutcome> WriteOffAsync(string reason, string? plate = null)
     {
         ResolveReview($"Written off: {reason}", null);
 
-        // Reference for the unbilled toll in the ledger. It can contain the plate or tag, so it never goes into a
-        // summary or log line (see the Ledger.Post call below).
-        var reference = Txn.PlateNumber is not null ? $"UNBILLED:{Txn.PlateState}-{Txn.PlateNumber}" : $"UNBILLED:{Txn.TransponderId}";
+        // Reference for the unbilled toll in the ledger (toll.account_balances groups by it). Using a misread plate here
+        // would put the toll on another vehicle's balance. It can contain the plate or tag, so it never goes into a
+        // summary or log line (see the Ledger.Post call below). The camera's own read stays in toll.staged_transactions.
+        var reference = plate is not null ? $"UNBILLED:{plate}"
+            : HasPlate ? $"UNBILLED:{Txn.PlateState}-{Txn.PlateNumber}"
+            : $"UNBILLED:{Txn.TransponderId ?? Txn.TransactionId}";
         return PostToLedgerAsync(TxnOutcome.WrittenOff, reference, null, reason, TxnStatuses.WrittenOff);
     }
 

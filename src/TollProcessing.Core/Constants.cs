@@ -61,6 +61,9 @@ public static class ErrorTypes
     public const string RateLimited = "RateLimited";
     public const string ServiceInMaintenance = "ServiceInMaintenance";
     public const string DispositionPending = "DispositionPending";
+
+    /// <summary>The IOP Hub sent a disposition status we don't recognize. Not an answer: retried, and alerted on.</summary>
+    public const string UnexpectedIopStatus = "UnexpectedIopStatus";
     public const string InjectedFault = "InjectedFault";
 }
 

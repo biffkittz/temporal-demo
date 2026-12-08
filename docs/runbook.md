@@ -17,7 +17,7 @@ temporal workflow count -q "ExecutionStatus='Running' AND TollStatus='Charging'"
 - **Act:** usually **nothing**. This is designed-for. For a long unplanned outage without Retry-After, backoff is capped at `IopMaxRetryInterval`. To stop calling the hub entirely, pause the IOP activities or scale `worker-iop` to 0. Work waits in `toll-iop`.
 - **Verify:** after recovery (early or on time), parked work notices within `IopMaxRetryInterval` and drains at the `IOP_TQ_RATE_LIMIT` pace (no thundering herd: jitter plus the rate limit). To skip even that wait, the experimental `temporal activity reset --query "TollStatus='IopSubmitting'" …` retries parked `Iop.Submit`s at once. Don't use it on `Iop.GetDisposition`: a reset re-arms that activity's timeouts.
 - **Don't:** terminate or reset the waiting workflows, or "re-submit" from a script. They'll submit themselves, idempotently.
-- **Disposition deadlines during the window:** if a transaction's deadline expires while the hub is down, it does **not** write off. It logs "final check once it is reachable" and decides when the hub answers. Expect a small burst of late write-offs or acceptances right after a window.
+- **Disposition deadlines during the window:** if a transaction's deadline expires while the hub is down, it does **not** write off. It notes "final check until it gives one" and decides when the hub answers. Expect a small burst of late write-offs or acceptances right after a window.
 
 ### 2. Payment gateway is throttling (429) or slow during a surge
 - **Symptom:** `Payments.Charge` failures of type `RateLimited`, or `TimeoutException` "abandoned just before this activity attempt's deadline" (the gateway is slow: each such call is an *ambiguous* charge that the retry resolves through the idempotency key); `Charging` backlog; growing activity schedule-to-start on `toll-payments`.
@@ -108,3 +108,14 @@ temporal workflow count -q "ExecutionStatus='Running' AND TollStatus='Charging'"
   - HTTP 5xx from the file service, or Postgres errors: that dependency's health (entry 6 for Postgres).
 - **Verify:** `TollStatus` moves to `Dispatching`, then `Dispatched`.
 - **Don't:** raise the heartbeat timeout to "let a slow download through". The download heartbeats as bytes arrive, so a heartbeat timeout means it stalled or the worker died, and a longer timeout only delays noticing. Don't terminate the workflow and re-drop the file before reading the failure: the new run hits the same cause.
+
+### 14. The IOP Hub sends a disposition status we don't recognize
+- **Symptom:** error logs "IOP Hub sent an unrecognized disposition status" with error type `UnexpectedIopStatus`; `Iop.GetDisposition` failures rising; `AwaitingIopDisposition` growing while accepted and rejected outcomes stop. Nothing is billed or written off on these: they wait.
+- **Confirm:** the pending `Iop.GetDisposition` shows the status the hub sent (`"InReview"`, `""`, or `(missing)` when the field is absent or renamed). Check whether it's one transaction or all of them (a hub API change).
+  ```bash
+  temporal workflow list --query "ExecutionStatus='Running' AND TollStatus='AwaitingIopDisposition'"
+  temporal workflow describe -w txn-<id>
+  ```
+- **Act:** find out from the hub operator what the status means. If it's a hub bug, they fix it and polling resumes on its own. If it's a new, legitimate status, map it explicitly in `IopActivities.GetDispositionAsync` (to pending, accepted or rejected) and deploy. The next retry runs the new code, so no workflow needs a reset.
+- **Verify:** the errors stop; `IopAccepted` and rejection outcomes resume.
+- **Don't:** map unknown statuses to "Rejected" to clear the backlog: on the plate path that invoices the owner for a toll their home agency may pay. Don't terminate or write off the waiting workflows.
