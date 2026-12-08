@@ -49,6 +49,8 @@ builder.Services.AddTemporalClient(o =>
 // Every call made from an activity ends just before that attempt's deadline (AttemptDeadlineHandler), so a hung call
 // frees its worker slot before the server times the attempt out. HttpClient.Timeout is only a backstop, set to the
 // longest single-call budget of the activities using each client (StartToClose, or the heartbeat timeout for staging).
+// The batch-file download is the exception: it streams, so this timeout covers only its headers, and each read of the
+// body gets its own deadline instead (AttemptDeadlineHandler.ReadBodyAsync).
 var ext = ExternalServicesOptions.FromBaseUrl(settings.MockServicesUrl);
 builder.Services.AddTransient<AttemptDeadlineHandler>();
 builder.Services.ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler<AttemptDeadlineHandler>());

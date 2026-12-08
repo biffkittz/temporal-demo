@@ -89,3 +89,22 @@ temporal workflow count -q "ExecutionStatus='Running' AND TollStatus='Charging'"
 - **Act:** get the original file back from the producer and re-drop it unchanged. The poller starts a new run (`AllowDuplicate`): if rows were already staged, the Postgres claim resumes them, so nothing is billed twice.
 - **Verify:** the re-dropped file ends `ARCHIVED` (or `DUPLICATE` if its batch had already been fully dispatched); `scripts/reconcile.sh` shows the batch fully settled.
 - **Not an incident:** `TollStatus='AlreadyHandled'`. A poll listed the file just before the previous run moved it; the extra run found it already archived, quarantined or de-duplicated and stopped.
+
+### 13. A batch file is stuck in Staging
+- **Symptom:** a `BatchFileWorkflow` is still `TollStatus='Staging'` 30 minutes after it started (alert). Staging retries without limit, so a cause that persists never shows up as a failed workflow, only as a batch whose transactions never appear.
+- **Confirm:** find it, then read its pending `Ingest.StageBatchFile` activity: attempt count, last failure, heartbeat details (rows staged so far; `0` = it hasn't got past the download and parse).
+  ```bash
+  temporal workflow list --query "WorkflowType='BatchFileWorkflow' AND ExecutionStatus='Running' AND TollStatus='Staging' AND StartTime < '<30 min ago, e.g. 2026-12-08T14:00:00Z>'"
+  temporal workflow describe -w batch-<sha256>
+  ```
+- **Act on the last failure:**
+  - `TimeoutException … no more data within …s (N bytes received)`: the link to the file service stalls mid-transfer. Fix the link or the service; the next attempt downloads again from the start (staged rows still resume).
+  - The same message with N near the file size on every attempt, after ~10 minutes: the file is too big for one attempt over this link. Raise StartToClose for this activity without a deploy, then reset it so the new value applies. Do not pass `--clear-heartbeat-details`: it would throw away the staged-rows resume point. Then raise `ActivityProfiles.Staging` in code for future files.
+    ```bash
+    temporal activity update-options --workflow-id batch-<sha256> --activity-id <id from describe> --start-to-close-timeout 30m
+    temporal activity reset --workflow-id batch-<sha256> --activity-id <id from describe>
+    ```
+  - `Heartbeat timeout` with no client message: the ingest worker died or is starved (CPU or memory while parsing a large file). Check ingest worker restarts and OOM kills.
+  - HTTP 5xx from the file service, or Postgres errors: that dependency's health (entry 6 for Postgres).
+- **Verify:** `TollStatus` moves to `Dispatching`, then `Dispatched`.
+- **Don't:** raise the heartbeat timeout to "let a slow download through". The download heartbeats as bytes arrive, so a heartbeat timeout means it stalled or the worker died, and a longer timeout only delays noticing. Don't terminate the workflow and re-drop the file before reading the failure: the new run hits the same cause.

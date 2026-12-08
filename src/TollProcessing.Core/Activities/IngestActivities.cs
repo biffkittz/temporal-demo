@@ -42,16 +42,22 @@ public class IngestActivities(FileServiceClient files, BatchRepository batches, 
         var ctx = ActivityExecutionContext.Current;
         var ct = ctx.CancellationToken;
 
-        // 1. Download the whole file. Heartbeat right away: the 30-second heartbeat timeout is how Temporal notices
-        //    a dead ingest worker long before the 10-minute StartToClose would.
+        // Rows staged by an earlier attempt: the last heartbeat it recorded (0 on the first attempt). Step 5 resumes here.
+        var start = ctx.Info.HeartbeatDetails.Count > 0 ? await ctx.Info.HeartbeatDetailAtAsync<int>(0) : 0;
+
+        // 1. Download the file, heartbeating as the bytes arrive. The 30-second heartbeat timeout is how Temporal
+        //    notices a dead ingest worker long before the 10-minute StartToClose would. It counts from the start of
+        //    the attempt, so without heartbeats DURING the download any file taking over ~30 s to arrive (an
+        //    end-of-day file over a slow link) would time out on every attempt. With them, a download that keeps
+        //    moving can take the whole 10 minutes, and one that stalls fails within ~30 s of its last bytes.
+        //    Heartbeat the saved progress, NOT 0: the latest heartbeat is what the next attempt resumes from, so a 0
+        //    would throw away an earlier attempt's progress if this attempt also fails before staging its first chunk.
         //    null = the file is no longer in incoming/ (HTTP 404). No retry can bring it back, so find out why.
-        var content = await files.DownloadAsync(FileFolders.Incoming, request.FileName, ct);
+        var content = await files.DownloadAsync(FileFolders.Incoming, request.FileName, _ => ctx.Heartbeat(start), ct);
         if (content is null)
         {
             return await FileGoneAsync(request, ctx.Info.WorkflowId, ct);
         }
-
-        ctx.Heartbeat(0);
 
         // 2. Integrity: recompute the SHA-256 and compare it with the sidecar's. A mismatch means corrupt or
         //    truncated bytes. No retry can fix that, so fail with a NON-retryable error → the workflow quarantines the file.
@@ -76,6 +82,10 @@ public class IngestActivities(FileServiceClient files, BatchRepository batches, 
             throw new ApplicationFailureException($"{request.FileName}: {ex.Message}", ErrorTypes.InvalidBatchFile, nonRetryable: true);
         }
 
+        // Parsing a large file takes seconds (200,000 rows ≈ 5 s). Heartbeat again so the claim and the first chunk
+        // below get a full heartbeat timeout of their own.
+        ctx.Heartbeat(start);
+
         // 4. Claim the file in Postgres (toll.batch_files: content_sha256 UNIQUE, batch_id primary key).
         //    Claimed   = content never seen before: carry on.
         //    Resumed   = content claimed earlier but still STAGED (an earlier attempt died part-way): carry on.
@@ -98,7 +108,6 @@ public class IngestActivities(FileServiceClient files, BatchRepository batches, 
         // 5. Stage the rows: bulk-insert 500 at a time (one SQL statement per chunk, ON CONFLICT DO NOTHING), and
         //    heartbeat the number of rows done after each chunk.
         // Resume from the last heartbeat if a previous attempt died part-way (inserts are idempotent anyway).
-        var start = ctx.Info.HeartbeatDetails.Count > 0 ? await ctx.Info.HeartbeatDetailAtAsync<int>(0) : 0;
         for (var i = start; i < batch.Transactions.Count; i += StageChunkSize)
         {
             var chunk = batch.Transactions.Skip(i).Take(StageChunkSize).ToList();

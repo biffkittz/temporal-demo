@@ -45,17 +45,22 @@ public sealed class FileServiceClient(HttpClient http)
     /// <summary>
     /// The file's bytes, or null if it is not in the folder (HTTP 404). "Not there" is an answer, not a transient
     /// failure: retrying can't bring the file back, so the caller decides what it means.
+    /// The body is streamed: <paramref name="onProgress"/> runs after every read with the bytes received so far and
+    /// must heartbeat (see <see cref="AttemptDeadlineHandler.ReadBodyAsync"/>). A large file over a slow link can then
+    /// take the whole attempt, instead of being cut off one heartbeat timeout after the download started.
     /// </summary>
-    public async Task<byte[]?> DownloadAsync(string folder, string fileName, CancellationToken ct)
+    public async Task<byte[]?> DownloadAsync(string folder, string fileName, Action<long> onProgress, CancellationToken ct)
     {
-        using var response = await http.GetAsync($"{Uri.EscapeDataString(folder)}/{Uri.EscapeDataString(fileName)}", HttpCompletionOption.ResponseHeadersRead, ct);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{Uri.EscapeDataString(folder)}/{Uri.EscapeDataString(fileName)}");
+        request.Options.Set(AttemptDeadlineHandler.CallerStreamsBody, true);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
             return null;
         }
 
         await ExternalHttp.EnsureSuccessAsync(response, System, ct);
-        return await response.Content.ReadAsByteArrayAsync(ct);
+        return await AttemptDeadlineHandler.ReadBodyAsync(response, onProgress, ct);
     }
 
     /// <summary>

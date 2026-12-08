@@ -118,7 +118,7 @@ Thresholds are in [docs/observability.md](docs/observability.md).
 - **Activity failures:** `temporal_activity_execution_failed` by `activity_type`. It has no error-type label, so use logs for that. Pending polls are *Benign*, so they stay out of failure metrics.
 - **Capacity:** `temporal_worker_task_slots_available` = 0, sustained; sticky-cache hit rate < 90%.
 - **Rollouts:** a role whose new build doesn't become Current, or an orchestrator build still Draining hours later (a stuck pinned batch).
-- **Business:** page on any `toll.invariant_violations` row, an approved charge not credited within 1 hour, or a `BatchFileWorkflow` ending with `TollStatus='Missing'` (a file vanished unprocessed; runbook entry 12). Track the review queue, the oldest IOP wait, write-offs by reason, and the rate of `post_attempts > 1`.
+- **Business:** page on any `toll.invariant_violations` row, an approved charge not credited within 1 hour, or a `BatchFileWorkflow` ending with `TollStatus='Missing'` (a file vanished unprocessed; runbook entry 12). Alert on a batch still `Staging` 30 minutes after it started: staging retries without limit, so a cause that persists (a stalling link, a file too big for one attempt) never fails the workflow (runbook entry 13). Track the review queue, the oldest IOP wait, write-offs by reason, and the rate of `post_attempts > 1`.
 
 **Temporal Service**
 - **Frontend:** `service_errors_resource_exhausted`, `service_latency` p99.

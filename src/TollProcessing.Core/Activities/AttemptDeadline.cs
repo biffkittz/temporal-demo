@@ -24,7 +24,8 @@ public static class AttemptDeadline
     /// <summary>
     /// The tightest of StartToClose (from this attempt's start), ScheduleToClose (from first scheduling) and the
     /// heartbeat timeout, minus <see cref="Margin"/>. The heartbeat timeout restarts with every heartbeat, so it is
-    /// counted from now: activities heartbeat before a long call, or make it first thing (as staging does).
+    /// counted from now: activities heartbeat before each call, or stream a long one and heartbeat as it progresses
+    /// (staging's download, via <c>AttemptDeadlineHandler.ReadBodyAsync</c>).
     /// Server timestamps vs the local clock: skew shifts the budget by the skew, which is why there is a margin.
     /// </summary>
     public static TimeSpan? Remaining(ActivityInfo info, DateTime utcNow)

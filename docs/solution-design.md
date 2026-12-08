@@ -162,7 +162,7 @@ All roles ship as one image with `WORKER_ROLE` selecting the queues. That gives 
 | Activity | Queue | StartToClose | Retry | Non-retryable | Notes |
 |---|---|---|---|---|---|
 | `Ingest.ListReadyFiles` | ingest | 30s | 1s→10s, ScheduleToClose 1m | — | A failed poll is retried by the next Schedule tick. |
-| `Ingest.StageBatchFile` | ingest | 10m, **heartbeat 30s** | 2s→1m, unlimited | `CorruptBatchFile`, `InvalidBatchFile`, `BatchIdConflict` | Resumes from the last heartbeat; inserts are idempotent. |
+| `Ingest.StageBatchFile` | ingest | 10m, **heartbeat 30s** | 2s→1m, unlimited | `CorruptBatchFile`, `InvalidBatchFile`, `BatchIdConflict` | Heartbeats while downloading and per 500 rows; resumes from the last heartbeat; inserts are idempotent. |
 | `Accounts.*`, `Dmv.LookupOwner` | core | 10s | 1s→1m, unlimited | `InvalidRequest` | 404 is a *result* (null), not an error. |
 | `Payments.Charge` | payments | **10s** (shorter than the gateway's worst-case hang; the HTTP call gives up at ~9s) | 2s→2m, unlimited; 429 → `NextRetryDelay` | `InvalidRequest` | A decline is a *result*, so it falls back to an invoice. Technical failures retry until recovery (confirmed business rule). |
 | `Invoicing.SendInvoice` | core | 15s | 2s→2m, unlimited | `InvalidRequest` | Idempotency key = transaction ID. |
@@ -170,7 +170,7 @@ All roles ship as one image with `WORKER_ROLE` selecting the queues. That gives 
 | `Iop.GetDisposition` | iop | 15s | fixed `IopDispositionPollInterval`, **ScheduleToClose = deadline** | `InvalidRequest` | Retry-as-poll. Expiry = `RetryState.Timeout`. Last answer "pending" → audited write-off; hub unreachable → one final check (retries until the hub answers; "pending" non-retryable). |
 | `Ledger.Post` | core | 15s | 1s→1m, unlimited | — | Exactly-once effect via DB constraints. |
 
-**Every IO call ends inside its attempt.** `AttemptDeadlineHandler` (on every HttpClient) abandons a call 1s before the attempt's tightest deadline (StartToClose, ScheduleToClose or heartbeat timeout), including the body read. It throws a retryable `TimeoutException`. The SDK cancels an overrunning activity's token only ~5s *after* the server times it out, and until then the hung call would hold a worker slot its own retry may be waiting for. `HttpClient.Timeout` is only a backstop, set at or below the activities' StartToClose.
+**Every IO call ends inside its attempt.** `AttemptDeadlineHandler` (on every HttpClient) abandons a call 1s before the attempt's tightest deadline (StartToClose, ScheduleToClose or heartbeat timeout), including the body read. It throws a retryable `TimeoutException`. The SDK cancels an overrunning activity's token only ~5s *after* the server times it out, and until then the hung call would hold a worker slot its own retry may be waiting for. `HttpClient.Timeout` is only a backstop, set at or below the activities' StartToClose. The one exception is the batch-file download: it streams and heartbeats after every read, and each read gets its own deadline. A file that keeps arriving can use the whole 10-minute StartToClose, and one that stalls fails within the 30s heartbeat timeout. One deadline for the whole body would cap any download at ~29s, because the heartbeat clock starts with the attempt.
 
 There is deliberately **no retry library (Polly) inside activities**. A second retry layer hides failures from Temporal, multiplies attempts, and blows through StartToClose.
 

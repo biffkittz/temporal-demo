@@ -68,8 +68,8 @@ public class BatchFileWorkflow
                 // total), claims it in Postgres (de-duplication), then bulk-inserts every transaction into
                 // toll.staged_transactions. Only a small summary (batch ID, counts, totals) comes back, so the file
                 // itself never enters workflow history (the claim-check pattern).
-                // Heartbeats after every 500 rows: a dead ingest worker is noticed within 30 s, and the retry
-                // resumes from the last heartbeat. We wait here until it completes.
+                // Heartbeats while the file downloads and after every 500 rows staged: a dead ingest worker is
+                // noticed within 30 s, and the retry resumes from the last heartbeat. We wait here until it completes.
                 staged = await Workflow.ExecuteActivityAsync(
                     (IngestActivities a) => a.StageBatchFileAsync(new StageBatchRequest(input.FileName, input.DeclaredSha256)),
                     ActivityProfiles.Staging(input.FileName));
