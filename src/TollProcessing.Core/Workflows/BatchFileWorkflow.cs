@@ -16,7 +16,9 @@ namespace TollProcessing.Core.Workflows;
 /// Flow (activity names in brackets):
 /// <list type="number">
 /// <item>[Ingest.StageBatchFile] downloads, verifies and parses the file, de-duplicates it, and writes every
-///       transaction to Postgres. A bad file goes to quarantine/ and a repeat to duplicates/ ([Ingest.DispositionFile]).</item>
+///       transaction to Postgres. A bad file goes to quarantine/ and a repeat to duplicates/ ([Ingest.DispositionFile]).
+///       A file already gone from incoming/ ends the run: AlreadyHandled (an earlier run moved it) or Missing
+///       (it vanished unprocessed; alert).</item>
 /// <item>Dispatch loop: [Batch.LoadStagedPage] reads the next page of staged transactions, and a child workflow is
 ///       started for each one. Continue-as-new every MaxChildrenPerRun starts.</item>
 /// <item>Finish: [Batch.MarkStatus] DISPATCHED → [Ingest.DispositionFile] to archive/ → [Batch.MarkStatus] ARCHIVED.</item>
@@ -86,7 +88,12 @@ public class BatchFileWorkflow
             }
 
             // Search attribute: lets operators find this workflow by BatchId in the UI or `temporal workflow list`.
-            Workflow.UpsertTypedSearchAttributes(TollSearchAttributes.BatchId.ValueSet(staged.BatchId));
+            // (BatchId is null only when the file was already gone, so staging could never read it.)
+            if (staged.BatchId is not null)
+            {
+                Workflow.UpsertTypedSearchAttributes(TollSearchAttributes.BatchId.ValueSet(staged.BatchId));
+            }
+
             if (staged.Outcome == StageOutcome.Duplicate)
             {
                 // This content was already processed (a renamed copy, or a re-drop after Temporal's retention; the
@@ -96,9 +103,31 @@ public class BatchFileWorkflow
                 return new BatchFileResult(input.FileName, BatchStatuses.Duplicate, staged.BatchId, staged.TxnCount, 0, 0, 1, $"Duplicate of {staged.DuplicateOfFile}");
             }
 
+            // The two outcomes below mean the file was no longer in incoming/. Never call DispositionFile for them:
+            // there is nothing left to move.
+            if (staged.Outcome == StageOutcome.AlreadyHandled)
+            {
+                // Benign race: a poll listed this file just before an earlier run moved it, and started this run
+                // (AllowDuplicate) once that run had closed. That run already archived, quarantined or de-duplicated
+                // the content, so there is nothing to do.
+                Workflow.Logger.LogInformation("Batch file {File} already handled: {Detail}", input.FileName, staged.Detail);
+                SetStage(BatchStatuses.AlreadyHandled);
+                return new BatchFileResult(input.FileName, BatchStatuses.AlreadyHandled, staged.BatchId, 0, 0, 0, 1, staged.Detail);
+            }
+
+            if (staged.Outcome == StageOutcome.Missing)
+            {
+                // The file vanished before any run finished with it (deleted or moved by hand?): its tolls may never
+                // have been billed. The activity wrote a MISSING audit event. End with a status operators alert on
+                // (TollStatus = 'Missing'), not a failed workflow: a person has to find the file and re-drop it.
+                Workflow.Logger.LogError("Batch file {File} is missing: {Detail}", input.FileName, staged.Detail);
+                SetStage(BatchStatuses.Missing);
+                return new BatchFileResult(input.FileName, BatchStatuses.Missing, staged.BatchId, staged.TxnCount, 0, 0, 1, staged.Detail);
+            }
+
             // Everything is staged. From here on, all the state the dispatch loop needs is in this checkpoint, which
             // continue-as-new carries into the next run.
-            checkpoint = new BatchCheckpoint(staged.BatchId, staged.PlazaId, staged.TxnCount, staged.TotalAmountCents, Cursor: 0, Dispatched: 0, AlreadyDispatched: 0, RunNumber: 1);
+            checkpoint = new BatchCheckpoint(staged.BatchId!, staged.PlazaId!, staged.TxnCount, staged.TotalAmountCents, Cursor: 0, Dispatched: 0, AlreadyDispatched: 0, RunNumber: 1);
         }
 
         progress = progress with { BatchId = checkpoint.BatchId, TxnCount = checkpoint.TxnCount };

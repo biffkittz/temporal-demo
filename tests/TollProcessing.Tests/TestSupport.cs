@@ -104,6 +104,7 @@ public sealed class StubActivities
     private int iopDispositionActivities;
     public List<TollTransaction> Staged = [];
     public Exception? StageFailure;
+    public StageBatchResult? StageResult;
 
     public ConcurrentQueue<ChargeRequest> Charges { get; } = new();
     public ConcurrentQueue<InvoiceRequest> Invoices { get; } = new();
@@ -190,6 +191,11 @@ public sealed class StubActivities
         if (StageFailure is not null)
         {
             throw StageFailure;
+        }
+
+        if (StageResult is not null)
+        {
+            return StageResult;
         }
 
         return new StageBatchResult(StageOutcome.Staged, Staged[0].BatchId, "PLZ01", Staged.Count, Staged.Sum(t => t.AmountCents), null);

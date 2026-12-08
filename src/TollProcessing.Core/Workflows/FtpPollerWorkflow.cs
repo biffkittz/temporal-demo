@@ -78,6 +78,9 @@ public class FtpPollerWorkflow
                         // AllowDuplicate: a *closed* batch with the same content may be re-run; the durable
                         // Postgres claim then classifies it as Duplicate (or lets a corrected re-upload through).
                         // A *running* one is always rejected (WorkflowAlreadyStartedException).
+                        // Race: this poll may have listed the file just before the previous run moved it out of
+                        // incoming/, and start a new run after that run closed. The new run finds the file gone and
+                        // ends as AlreadyHandled (see Ingest.StageBatchFile) instead of retrying forever.
                         IdReusePolicy = WorkflowIdReusePolicy.AllowDuplicate,
 
                         // Shown in the Web UI's workflow list.

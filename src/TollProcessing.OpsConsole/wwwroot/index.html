@@ -251,7 +251,7 @@ function renderBatches(rows) {
 
 function renderFileEvents(rows) {
   if (!Array.isArray(rows)) return;
-  const cls = {ARCHIVED: 'good', QUARANTINED: 'bad', DUPLICATE: 'warn'};
+  const cls = {ARCHIVED: 'good', QUARANTINED: 'bad', DUPLICATE: 'warn', MISSING: 'bad'};
   $('fileEvents').innerHTML = rows.map(e => `<tr><td><span class="pill ${cls[e.event] || 'info'}">${esc(e.event)}</span></td>
     <td class="mono">${esc(e.file_name)}</td></tr><tr><td></td><td class="muted" style="white-space:normal;font-size:12px">${esc(e.reason)}</td></tr>`).join('')
     || '<tr><td class="muted">No file events yet.</td></tr>';

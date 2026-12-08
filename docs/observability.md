@@ -22,7 +22,7 @@
 
 **3. Business signals (from Postgres and visibility).** These answer "is the County collecting correctly?":
 
-- **Reconciliation:** rows in `toll.invariant_violations` (must be 0 → page); approved gateway charges not credited after N minutes; files received vs. archived or quarantined.
+- **Reconciliation:** rows in `toll.invariant_violations` (must be 0 → page); approved gateway charges not credited after N minutes; files received vs. archived or quarantined; any `BatchFileWorkflow` with `TollStatus='Missing'` (a file vanished before processing → page, runbook entry 12).
 - **Flow:** count of running `TollTransactionWorkflow` by `TollStatus` (`CountWorkflows` with visibility queries, as the ops console does); age of the oldest `AwaitingIopDisposition` / `AwaitingPlateReview`.
 - **Quality:** write-off rate by reason, decline-to-invoice rate, `post_attempts > 1` rate (retries absorbed), quarantined files per day.
 

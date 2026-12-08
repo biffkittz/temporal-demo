@@ -34,6 +34,7 @@ public class IngestActivities(FileServiceClient files, BatchRepository batches, 
     /// stage rows in Postgres. Corrupt/invalid content fails NON-retryably (retrying can't fix bytes); transient IO
     /// fails retryably. Long-running, so it heartbeats its progress and resumes from the last heartbeat on retry.
     /// Returns only a summary (batch ID, counts, totals): the rows stay in Postgres, out of workflow history.
+    /// A file that is no longer in incoming/ returns AlreadyHandled or Missing instead of retrying forever.
     /// </summary>
     [Activity("Ingest.StageBatchFile")]
     public async Task<StageBatchResult> StageBatchFileAsync(StageBatchRequest request)
@@ -43,7 +44,13 @@ public class IngestActivities(FileServiceClient files, BatchRepository batches, 
 
         // 1. Download the whole file. Heartbeat right away: the 30-second heartbeat timeout is how Temporal notices
         //    a dead ingest worker long before the 10-minute StartToClose would.
+        //    null = the file is no longer in incoming/ (HTTP 404). No retry can bring it back, so find out why.
         var content = await files.DownloadAsync(FileFolders.Incoming, request.FileName, ct);
+        if (content is null)
+        {
+            return await FileGoneAsync(request, ctx.Info.WorkflowId, ct);
+        }
+
         ctx.Heartbeat(0);
 
         // 2. Integrity: recompute the SHA-256 and compare it with the sidecar's. A mismatch means corrupt or
@@ -105,16 +112,58 @@ public class IngestActivities(FileServiceClient files, BatchRepository batches, 
     }
 
     /// <summary>
+    /// The file is no longer in incoming/. Postgres (matched on content, so a renamed copy counts) tells two very
+    /// different cases apart:
+    /// <list type="bullet">
+    /// <item>AlreadyHandled: an earlier run archived, quarantined or de-duplicated this content. Typically a poll listed
+    ///       the file just before that run moved it, then started this run after that run had closed. Benign.</item>
+    /// <item>Missing: no run ever finished with this content, so the file vanished unprocessed (deleted or moved by
+    ///       hand?) and tolls may be lost. Recorded as a MISSING audit event and logged as an error.</item>
+    /// </list>
+    /// Both are idempotent: the lookup is read-only and the audit insert ignores a repeat.
+    /// </summary>
+    private async Task<StageBatchResult> FileGoneAsync(StageBatchRequest request, string? workflowId, CancellationToken ct)
+    {
+        var prior = await batches.FindPriorHandlingAsync(request.DeclaredSha256, ct);
+        if (prior.Disposition is { } done)
+        {
+            var detail = $"{request.FileName} is no longer in incoming/: this content was already {done.Event} as {done.FileName}";
+            logger.LogInformation("Batch file already handled: {Detail}", detail);
+            return new StageBatchResult(StageOutcome.AlreadyHandled, done.BatchId ?? prior.Claim?.BatchId, null, 0, 0, null, detail);
+        }
+
+        var reason = prior.Claim is { } claim
+            ? $"{request.FileName} vanished from incoming/ before processing finished: batch {claim.BatchId} ({claim.TxnCount} transactions) is {claim.Status} and no run archived it"
+            : $"{request.FileName} vanished from incoming/ before any run processed it: nothing was staged from it";
+        await batches.RecordFileEventAsync(
+            new FileDispositionRequest(request.FileName, request.DeclaredSha256, FileFolders.Incoming, "MISSING", reason, prior.Claim?.BatchId),
+            workflowId,
+            ct);
+        logger.LogError("Batch file missing: {Reason}", reason);
+        return new StageBatchResult(StageOutcome.Missing, prior.Claim?.BatchId, null, prior.Claim?.TxnCount ?? 0, 0, null, reason);
+    }
+
+    /// <summary>
     /// Called by BatchFileWorkflow at the end: archive/ after dispatch, quarantine/ for a bad file, duplicates/ for a
     /// repeat. Move the file to archive/quarantine/duplicates and write the audit event. Both steps are idempotent: the
     /// move succeeds if the file is already there, and the audit insert ignores a repeat (ON CONFLICT DO NOTHING).
+    /// If the file is in neither folder (removed by hand mid-batch), no retry can fix that: the decision is still
+    /// recorded, noting that nothing was moved.
     /// </summary>
     [Activity("Ingest.DispositionFile")]
     public async Task DispositionFileAsync(FileDispositionRequest request)
     {
         var ctx = ActivityExecutionContext.Current;
-        await files.MoveAsync(request.FileName, FileFolders.Incoming, request.ToFolder, ctx.CancellationToken);
-        await batches.RecordFileEventAsync(request, ctx.Info.WorkflowId, ctx.CancellationToken);
-        logger.LogInformation("File {File} → {Folder} ({Event}): {Reason}", request.FileName, request.ToFolder, request.Event, request.Reason);
+        var moved = await files.MoveAsync(request.FileName, FileFolders.Incoming, request.ToFolder, ctx.CancellationToken);
+        var recorded = moved ? request : request with { Reason = $"{request.Reason} (file was no longer in incoming/; nothing moved)" };
+        await batches.RecordFileEventAsync(recorded, ctx.Info.WorkflowId, ctx.CancellationToken);
+        if (moved)
+        {
+            logger.LogInformation("File {File} → {Folder} ({Event}): {Reason}", request.FileName, request.ToFolder, request.Event, request.Reason);
+        }
+        else
+        {
+            logger.LogWarning("File {File} was not in incoming/ or {Folder}; recorded {Event} without moving it", request.FileName, request.ToFolder, request.Event);
+        }
     }
 }

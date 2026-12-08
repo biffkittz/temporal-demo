@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Json;
 using TollProcessing.Core.Models;
 
@@ -41,18 +42,36 @@ public sealed class FileServiceClient(HttpClient http)
         return await ExternalHttp.ReadAsync<List<ReadyFile>>(response, System, ct);
     }
 
-    public async Task<byte[]> DownloadAsync(string folder, string fileName, CancellationToken ct)
+    /// <summary>
+    /// The file's bytes, or null if it is not in the folder (HTTP 404). "Not there" is an answer, not a transient
+    /// failure: retrying can't bring the file back, so the caller decides what it means.
+    /// </summary>
+    public async Task<byte[]?> DownloadAsync(string folder, string fileName, CancellationToken ct)
     {
         using var response = await http.GetAsync($"{Uri.EscapeDataString(folder)}/{Uri.EscapeDataString(fileName)}", HttpCompletionOption.ResponseHeadersRead, ct);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
         await ExternalHttp.EnsureSuccessAsync(response, System, ct);
         return await response.Content.ReadAsByteArrayAsync(ct);
     }
 
-    /// <summary>Idempotent: succeeds if the file is already in the destination folder.</summary>
-    public async Task MoveAsync(string fileName, string from, string to, CancellationToken ct)
+    /// <summary>
+    /// Idempotent: true if the file was moved or is already in the destination folder. False (HTTP 404) if it is in
+    /// neither folder, which no retry can fix.
+    /// </summary>
+    public async Task<bool> MoveAsync(string fileName, string from, string to, CancellationToken ct)
     {
         using var response = await http.PostAsJsonAsync("move", new { fileName, from, to }, ExternalHttp.Json, ct);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return false;
+        }
+
         await ExternalHttp.EnsureSuccessAsync(response, System, ct);
+        return true;
     }
 }
 

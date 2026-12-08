@@ -21,15 +21,29 @@ public enum StageOutcome
 
     /// <summary>The exact same content was already fully processed (possibly under another file name).</summary>
     Duplicate,
+
+    /// <summary>
+    /// The file is no longer in incoming/, and an earlier run already archived, quarantined or de-duplicated this
+    /// content (e.g. a poll listed the file just before that run moved it). Nothing to do.
+    /// </summary>
+    AlreadyHandled,
+
+    /// <summary>The file is no longer in incoming/ and no run ever handled this content: it vanished unprocessed.</summary>
+    Missing,
 }
 
+/// <summary>
+/// What staging found. BatchId and PlazaId come from the parsed file, so they can be null only for
+/// <see cref="StageOutcome.AlreadyHandled"/> and <see cref="StageOutcome.Missing"/>, where the file couldn't be read.
+/// </summary>
 public sealed record StageBatchResult(
     StageOutcome Outcome,
-    string BatchId,
-    string PlazaId,
+    string? BatchId,
+    string? PlazaId,
     int TxnCount,
     long TotalAmountCents,
-    string? DuplicateOfFile);
+    string? DuplicateOfFile,
+    string? Detail = null);
 
 public sealed record FileDispositionRequest(string FileName, string ContentSha256, string ToFolder, string Event, string Reason, string? BatchId);
 

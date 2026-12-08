@@ -23,6 +23,15 @@ public enum ClaimOutcome
 
 public sealed record ClaimResult(ClaimOutcome Outcome, string? ExistingFileName);
 
+/// <summary>An earlier run's disposition of the same content (ARCHIVED, QUARANTINED or DUPLICATE).</summary>
+public sealed record PriorDisposition(string FileName, string Event, string? BatchId);
+
+/// <summary>The content's row in toll.batch_files, if it was ever claimed.</summary>
+public sealed record PriorClaim(string BatchId, string Status, int TxnCount);
+
+/// <summary>What earlier runs did with a file's content. Both null means no run ever handled it.</summary>
+public sealed record PriorHandling(PriorDisposition? Disposition, PriorClaim? Claim);
+
 /// <summary>
 /// Postgres-backed batch bookkeeping. The UNIQUE constraints here are the durable dedup layer that outlives
 /// Temporal's namespace retention period (workflow-id uniqueness only holds while history is retained).
@@ -144,6 +153,34 @@ public sealed class BatchRepository(NpgsqlDataSource db)
             """,
             new { BatchId = batchId, Status = status, DispatchedCount = dispatchedCount },
             cancellationToken: ct));
+    }
+
+    /// <summary>
+    /// For a file that is no longer in incoming/: what earlier runs did with its content (matched by SHA-256, so a
+    /// renamed copy counts). Read-only. file_events stores the sidecar's declared hash as sent, hence lower().
+    /// </summary>
+    public async Task<PriorHandling> FindPriorHandlingAsync(string contentSha256, CancellationToken ct)
+    {
+        await using var conn = await db.OpenConnectionAsync(ct);
+        var sha = contentSha256.ToLowerInvariant();
+        var disposition = await conn.QueryFirstOrDefaultAsync<(string? FileName, string? Event, string? BatchId)>(new CommandDefinition(
+            """
+            SELECT file_name, event, batch_id
+            FROM toll.file_events
+            WHERE lower(content_sha256) = @Sha AND event IN ('ARCHIVED', 'QUARANTINED', 'DUPLICATE')
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            new { Sha = sha },
+            cancellationToken: ct));
+        var claim = await conn.QueryFirstOrDefaultAsync<(string? BatchId, string? Status, int TxnCount)>(new CommandDefinition(
+            "SELECT batch_id, status, txn_count FROM toll.batch_files WHERE content_sha256 = @Sha",
+            new { Sha = sha },
+            cancellationToken: ct));
+
+        return new PriorHandling(
+            disposition.FileName is null ? null : new PriorDisposition(disposition.FileName, disposition.Event!, disposition.BatchId),
+            claim.BatchId is null ? null : new PriorClaim(claim.BatchId, claim.Status!, claim.TxnCount));
     }
 
     public async Task RecordFileEventAsync(FileDispositionRequest e, string? workflowId, CancellationToken ct)

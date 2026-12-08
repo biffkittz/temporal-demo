@@ -79,3 +79,13 @@ temporal workflow count -q "ExecutionStatus='Running' AND TollStatus='Charging'"
      ```
 - **Verify:** the same query returns 0; the reset runs complete (written off, or accepted after the final check); `scripts/reconcile.sh` is green.
 - **Don't:** start new workflows for those transactions by hand. Reset preserves the audit trail and the idempotency keys.
+
+### 12. A batch file went missing before it was processed
+- **Symptom:** a `BatchFileWorkflow` completed with `TollStatus='Missing'`; a red `MISSING` row in `toll.file_events` (console "File events"); an ingest error log "Batch file missing".
+- **Confirm:** the `MISSING` event's reason says whether anything was staged ("batch … (N transactions) is STAGED") or not ("nothing was staged"). Check who removed the file from `incoming/` (operator, retention job, producer re-upload).
+  ```bash
+  temporal workflow list --query "WorkflowType='BatchFileWorkflow' AND TollStatus='Missing'"
+  ```
+- **Act:** get the original file back from the producer and re-drop it unchanged. The poller starts a new run (`AllowDuplicate`): if rows were already staged, the Postgres claim resumes them, so nothing is billed twice.
+- **Verify:** the re-dropped file ends `ARCHIVED` (or `DUPLICATE` if its batch had already been fully dispatched); `scripts/reconcile.sh` shows the batch fully settled.
+- **Not an incident:** `TollStatus='AlreadyHandled'`. A poll listed the file just before the previous run moved it; the extra run found it already archived, quarantined or de-duplicated and stopped.

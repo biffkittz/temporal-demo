@@ -94,6 +94,12 @@ public static class BatchStatuses
     public const string Dispatched = "Dispatched";
     public const string Quarantined = "Quarantined";
     public const string Duplicate = "Duplicate";
+
+    /// <summary>The file had already left incoming/ because an earlier run archived, quarantined or de-duplicated it. Benign.</summary>
+    public const string AlreadyHandled = "AlreadyHandled";
+
+    /// <summary>The file vanished from incoming/ before any run processed it: tolls may be lost. Alert on this.</summary>
+    public const string Missing = "Missing";
 }
 
 public static class Agencies

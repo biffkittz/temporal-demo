@@ -75,4 +75,54 @@ public class BatchFileWorkflowTests(DevServerFixture fx)
             Assert.Contains(ErrorTypes.CorruptBatchFile, disposition.Reason);
         });
     }
+
+    [Fact(Timeout = 60_000)]
+    public async Task File_already_moved_by_an_earlier_run_ends_as_AlreadyHandled_without_touching_it()
+    {
+        // The poller race: a poll listed the file just before the previous run archived it, then started this run
+        // once that run had closed. Staging finds the file gone and Postgres shows it was already archived.
+        var stubs = new StubActivities
+        {
+            StageResult = new StageBatchResult(
+                StageOutcome.AlreadyHandled, "B-EARLIER", null, 0, 0, null, "TXN_A.xml is no longer in incoming/: this content was already ARCHIVED as TXN_A.xml"),
+        };
+
+        await TestData.RunWithWorkersAsync(fx.Env, stubs, async () =>
+        {
+            var result = await fx.Env.Client.ExecuteWorkflowAsync(
+                (BatchFileWorkflow wf) => wf.RunAsync(new BatchFileInput("TXN_A.xml", new string('c', 64), TestData.Policy)),
+                new WorkflowOptions($"batch-test-{Guid.NewGuid():N}", TaskQueues.Orchestration));
+
+            Assert.Equal(BatchStatuses.AlreadyHandled, result.Outcome);
+            Assert.Contains("ARCHIVED", result.Detail);
+            Assert.Empty(stubs.Dispositions); // nothing left to move (a move would fail)
+            Assert.Empty(stubs.BatchStatuses); // the earlier run's bookkeeping is left alone
+        });
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task File_that_vanished_unprocessed_ends_as_Missing_so_operators_can_alert_on_it()
+    {
+        var stubs = new StubActivities
+        {
+            StageResult = new StageBatchResult(
+                StageOutcome.Missing, null, null, 0, 0, null, "TXN_GONE.xml vanished from incoming/ before any run processed it: nothing was staged from it"),
+        };
+
+        await TestData.RunWithWorkersAsync(fx.Env, stubs, async () =>
+        {
+            var handle = await fx.Env.Client.StartWorkflowAsync(
+                (BatchFileWorkflow wf) => wf.RunAsync(new BatchFileInput("TXN_GONE.xml", new string('d', 64), TestData.Policy)),
+                new WorkflowOptions($"batch-test-{Guid.NewGuid():N}", TaskQueues.Orchestration));
+            var result = await handle.GetResultAsync();
+
+            Assert.Equal(BatchStatuses.Missing, result.Outcome);
+            Assert.Empty(stubs.Dispositions);
+
+            // A completed workflow with TollStatus = 'Missing' (what the alert queries), not a failed one.
+            var description = await handle.DescribeAsync();
+            Assert.Equal(WorkflowExecutionStatus.Completed, description.Status);
+            Assert.Equal(BatchStatuses.Missing, description.TypedSearchAttributes.Get(TollSearchAttributes.TollStatus));
+        });
+    }
 }

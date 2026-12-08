@@ -64,7 +64,7 @@ Details are in [observability.md](observability.md). The short list:
 - `temporal_workflow_task_execution_failed` > 0 (especially non-determinism, `TMPRL1100`) → **page**: a deploy broke replay. Roll back.
 - `temporal_activity_execution_failed{activity_type, error_type}` rate by type, e.g. `RateLimited`, `ServiceInMaintenance`, `InvalidRequest` (any non-zero → ticket).
 - `temporal_worker_task_slots_available == 0` sustained; sticky cache hit rate < 90%.
-- **Business:** reconciliation breaks (`toll.invariant_violations` rows, approved charge not credited after 1h) → **page**. Also: count of `AwaitingPlateReview` (staffing), age of oldest `AwaitingIopDisposition`, write-off rate, `post_attempts > 1` rate.
+- **Business:** reconciliation breaks (`toll.invariant_violations` rows, approved charge not credited after 1h, a batch file ending `Missing`) → **page**. Also: count of `AwaitingPlateReview` (staffing), age of oldest `AwaitingIopDisposition`, write-off rate, `post_attempts > 1` rate.
 
 **Temporal service**
 - Frontend `service_errors_resource_exhausted` (namespace RPS limits); request latency p99.
