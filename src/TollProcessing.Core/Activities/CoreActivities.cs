@@ -156,7 +156,7 @@ public class IopActivities(IopHubClient hub, ILogger<IopActivities> logger)
 }
 
 /// <summary>The ledger (our own Postgres database, toll schema), on <see cref="TaskQueues.Core"/>.</summary>
-public class LedgerActivities(LedgerRepository ledger, DemoFaultClient faults, ILogger<LedgerActivities> logger)
+public class LedgerActivities(LedgerRepository ledger, DemoFaults faults, ILogger<LedgerActivities> logger)
 {
     /// <summary>
     /// Records the transaction's final outcome and its double-entry ledger lines in ONE database transaction (see
@@ -178,8 +178,9 @@ public class LedgerActivities(LedgerRepository ledger, DemoFaultClient faults, I
         }
 
         // DEMO-ONLY fault: simulate the process dying AFTER the DB commit but BEFORE Temporal hears about it.
-        // The retry must not double-post (it won't: see LedgerRepository).
-        var rate = await faults.GetLedgerFailAfterCommitRateAsync(ctx.CancellationToken);
+        // The retry must not double-post (it won't: see LedgerRepository). The rate is read from memory, kept current by
+        // DemoFaultPoller, so nothing is called after the commit. It is always 0 unless DEMO_FAULTS=true.
+        var rate = faults.LedgerFailAfterCommitRate;
         if (rate > 0 && Random.Shared.NextDouble() < rate)
         {
             throw new ApplicationFailureException("Injected fault: worker crashed after ledger commit", ErrorTypes.InjectedFault);

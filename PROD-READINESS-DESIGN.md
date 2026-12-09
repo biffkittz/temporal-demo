@@ -52,7 +52,7 @@ The [Worker Controller](https://docs.temporal.io/production-deployment/worker-de
    - `FtpPollerWorkflow` and `BatchFileWorkflow` are **Pinned**: they finish in minutes, on the build that started them.
    - `TollTransactionWorkflow` is **AutoUpgrade**, with `Workflow.Patched` for behavior changes. It can wait 14 days, so pinning it would keep every old build running for two weeks.
 
-   Workers still need their own mTLS certificate or API key.
+   Workers still need their own mTLS certificate or API key. Leave `DEMO_FAULTS` unset: it is the demo's fault-injection hook, and without it workers make no chaos calls.
 4. **Roll out** by changing the image tag once CI's replay gate passes.
    - **Activity roles first, orchestrator last.** An activity called from a pinned workflow runs on the newest build of *its own* role, not on the workflow's build. So activity inputs and outputs must stay backward compatible, and new workflow code must not call an activity that isn't deployed yet. The controller doesn't order rollouts across resources, so the pipeline waits until each activity role's new build is Current.
    - **Progressive, with a gate.** For example: 5% for 15 min, 25% for 15 min, then 100%. The gate is a small `DeploymentGate` workflow (to be written), registered on every role. It checks the role's dependency from the new build: gateway sandbox, hub health, database or file service. That catches missing secrets and wrong addresses before any traffic moves.

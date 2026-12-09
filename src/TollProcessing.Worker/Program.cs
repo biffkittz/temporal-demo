@@ -60,8 +60,6 @@ builder.Services.AddHttpClient<DmvClient>(c => { c.BaseAddress = new Uri(ext.Dmv
 builder.Services.AddHttpClient<PaymentGatewayClient>(c => { c.BaseAddress = new Uri(ext.PaymentGatewayUrl); c.Timeout = TimeSpan.FromSeconds(10); });
 builder.Services.AddHttpClient<InvoicingClient>(c => { c.BaseAddress = new Uri(ext.InvoicingUrl); c.Timeout = TimeSpan.FromSeconds(15); });
 builder.Services.AddHttpClient<IopHubClient>(c => { c.BaseAddress = new Uri(ext.IopHubUrl); c.Timeout = TimeSpan.FromSeconds(15); });
-builder.Services.AddHttpClient("chaos", c => { c.BaseAddress = new Uri(ext.ChaosUrl); c.Timeout = TimeSpan.FromSeconds(2); });
-builder.Services.AddSingleton(sp => new DemoFaultClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("chaos")));
 
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(settings.PostgresConnection));
 builder.Services.AddSingleton<BatchRepository>();
@@ -124,6 +122,8 @@ if (all || settings.Roles.Contains("iop"))
 
 if (all || settings.Roles.Contains("core"))
 {
+    // DEMO-ONLY fault injection into Ledger.Post. Off unless DEMO_FAULTS=true: then no chaos client, no poller, no calls.
+    builder.Services.AddDemoFaults(settings.DemoFaults, ext.ChaosUrl);
     builder.Services.AddHostedTemporalWorker(TaskQueues.Core)
         .AddScopedActivities<BatchActivities>()
         .AddScopedActivities<LookupActivities>()

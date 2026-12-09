@@ -208,6 +208,7 @@ Infrastructure faults are plain Docker: `docker compose stop postgres`, `docker 
 ### Configuration (`.env`)
 - `PROCESSING_PROFILE=demo|production`. `demo` compresses business timers: plate review SLA 3 minutes (prod 48h), IOP polls every 5s (prod 15 min), deadline 30 minutes (prod 14 days). These values travel to workflows as **input** through the Schedule. Re-run `docker compose up -d bootstrap` to update the Schedule in place.
 - `PAYMENTS_TQ_RATE_LIMIT` (default 20/s; the simulated gateway's contract is 25/s), `IOP_TQ_RATE_LIMIT`, `POLL_INTERVAL_SECONDS`.
+- `DEMO_FAULTS=true` (set for the workers in `docker-compose.yml`) lets `scripts/chaos.sh ledger fail-after-commit` inject faults into our own ledger activity. The core worker reads the setting every 2 s in the background. Unset (as in production), the worker makes no chaos calls and no fault can be injected. When debugging the `core` role from your IDE, add `DEMO_FAULTS=true` if you want that fault.
 
 ---
 

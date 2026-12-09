@@ -26,6 +26,9 @@ x-worker-env: &worker-env
   POSTGRES_CONNECTION: Host=postgres;Database=toll;Username=toll;Password=toll;Maximum Pool Size=40;GSS Encryption Mode=Disable
   MOCK_SERVICES_URL: http://mock-services:8080
   PROCESSING_PROFILE: ${PROCESSING_PROFILE:-demo}
+  # DEMO-ONLY: lets the ops console and scripts/chaos.sh inject faults into our own code (ledger fail-after-commit).
+  # Never set it in production: without it, workers make no chaos calls.
+  DEMO_FAULTS: "true"
 
 x-worker: &worker
   image: toll-demo/worker:local

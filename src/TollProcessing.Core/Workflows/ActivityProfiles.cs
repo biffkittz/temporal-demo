@@ -10,8 +10,9 @@ namespace TollProcessing.Core.Workflows;
 /// caps a downstream Retry-After at it (a raw NextRetryDelay would bypass the policy). No MaximumAttempts on money-moving or
 /// ledger calls: per the agreed business rule we retry technical failures until the dependency recovers and
 /// alert on attempt counts/latency instead of silently giving up (correctness over liveness).
-/// Summaries are plain text in the UI and CLI, outside the payload codec's protection: never put a plate, tag number or
-/// name in one. Opaque IDs (transaction, account, submission) are fine.
+/// Summaries are shown in the UI and CLI. A payload codec would encrypt them (they are user-metadata payloads), but this
+/// demo runs without one, and we keep them PII-free anyway as defense in depth: never put a plate, tag number or name
+/// in one. Opaque IDs (transaction, account, submission) are fine.
 /// </summary>
 public static class ActivityProfiles
 {

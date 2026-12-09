@@ -135,36 +135,3 @@ public sealed class IopHubClient(HttpClient http)
         return await ExternalHttp.ReadAsync<IopDisposition>(response, System, ct);
     }
 }
-
-/// <summary>
-/// DEMO-ONLY: lets the control panel inject faults into code we own (the ledger activity), e.g. "crash after
-/// the DB commit but before the activity reports success". Cached briefly; failures read as "no fault".
-/// </summary>
-public sealed class DemoFaultClient(HttpClient http)
-{
-    private DateTime fetchedAt = DateTime.MinValue;
-    private double failAfterCommitRate;
-
-    public async Task<double> GetLedgerFailAfterCommitRateAsync(CancellationToken ct)
-    {
-        if (DateTime.UtcNow - fetchedAt < TimeSpan.FromSeconds(2))
-        {
-            return failAfterCommitRate;
-        }
-
-        try
-        {
-            var cfg = await http.GetFromJsonAsync<LedgerChaos>("ledger", ExternalHttp.Json, ct);
-            failAfterCommitRate = cfg?.FailAfterCommitRate ?? 0;
-        }
-        catch
-        {
-            failAfterCommitRate = 0;
-        }
-
-        fetchedAt = DateTime.UtcNow;
-        return failAfterCommitRate;
-    }
-
-    private sealed record LedgerChaos(double FailAfterCommitRate);
-}

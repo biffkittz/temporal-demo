@@ -229,7 +229,7 @@ public class BatchFileWorkflow
                     ParentClosePolicy = ParentClosePolicy.Abandon,
                     IdReusePolicy = WorkflowIdReusePolicy.RejectDuplicate,
 
-                    // Shown in the UI list. No plate, tag number or name here: summaries aren't covered by the payload codec.
+                    // Shown in the UI list. No plate, tag number or name here: a codec would encrypt summaries, but we keep them PII-free anyway.
                     StaticSummary = $"{kind} ${txn.AmountCents / 100m:0.00} at {txn.PlazaId} lane {txn.Lane}",
 
                     // Set at start, so operators can filter by batch, kind and status from the first second.

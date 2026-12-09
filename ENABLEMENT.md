@@ -75,12 +75,12 @@ None of the bugs we shipped was a classic non-determinism bug: we designed for t
 
 ### 5. PII where the payload codec doesn't reach
 **Symptom:** plates, names or addresses in clear text in the Web UI, visibility queries or central logs, even though payloads are encrypted.
-**Why:** a payload codec encrypts *payloads*: workflow and activity inputs and results, and Query and Update data. It never touches:
-- **workflow IDs or search attributes**;
+**Why:** a payload codec encrypts *payloads*: workflow and activity inputs and results, Signal, Query and Update data, and the summaries shown in the UI. It never touches:
+- **workflow IDs or search attributes**, or workflow, activity and task queue names;
 - **failure messages**, unless you turn on `EncodeCommonAttributes`;
 - **your logs**, which never pass through it.
 
-Activity and workflow **summaries** appear in the UI, and we don't rely on the codec for those either.
+Activity and workflow **summaries** are encrypted by the codec (they're user-metadata payloads), but anyone the codec server decodes for sees them, and a missing codec shows them in clear text. So we keep them PII-free too, as defense in depth.
 **Fix:** keep PII inside payloads. Workflow IDs, search attributes, summaries, failure messages and log lines get opaque IDs and statuses only. Keep the detail in workflow state, behind a Query. Then test it: capture what your workers log and what the history shows, and assert that no PII appears.
 **What happened here:** while reviewing the self-hosting plan we found plates in five activity summaries ("Account for plate TX-ABC1234"). We also found plates and owner names in workflow log lines ("Sending invoice to Pat Doe"). Both are fixed, and a test now guards them.
 **In this repo:** `Summaries_and_logs_never_show_a_plate_tag_number_or_owner_name`. `Note()` logs only the transaction ID, status and timeline position. `AttemptDeadlineHandler` error messages name only the host and path prefix.
@@ -180,7 +180,7 @@ v2 is now deployed. Cover the last two columns and ask what each execution does:
 ### 4. What to take away (3 min)
 
 1. **A patch splits executions by whether they had already passed the line, not by when they started.** A is the one people get wrong: a v1 execution with v2 behavior. Here that was the intent (more revenue collected), but check it every time.
-2. **A replay test proves only the lines its histories reach.** Without the patch, 10 of the 11 recorded histories still pass. Only this one reaches the changed line. Our first v1 capture had no plate, so the unpatched code "passed" (footgun #1).
+2. **A replay test proves only the lines its histories reach.** Without the patch, 10 of the 11 recorded histories still pass. Only this one reaches the changed line. Our first recorded v1 rejection had no plate, so it never reached that line, and the replay tests passed before we added the patch (footgun #1).
 3. **Patches are retired in two steps, and late.** Switch to `DeprecatePatch` only when no history *without* the marker can still be replayed. Completed executions count until retention deletes them (row E).
 
 **Try it (2 min).** Run `dotnet test tests/TollProcessing.Tests --filter "FullyQualifiedName~ReplayTests"`: 11 pass. Delete `Workflow.Patched(Patches.IopRejectedBillPlateOwner) && ` from the `if` and run it again. Only `v1/txn-iop-rejected-with-plate-written-off.json` fails, with the error from row D. Put the guard back.

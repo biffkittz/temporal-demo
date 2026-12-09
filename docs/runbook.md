@@ -38,7 +38,11 @@ temporal workflow count -q "ExecutionStatus='Running' AND TollStatus='Charging'"
 
 ### 5. Backlog building everywhere (holiday surge)
 - **Confirm:** which queue? Workflow-task schedule-to-start (orchestrator) or a specific activity queue? Are worker slots at 0? Is the server returning `RESOURCE_EXHAUSTED` (namespace RPS)?
-- **Act:** scale the role whose queue is backing up (KEDA/HPA should already be doing this). If the server is throttling, raise namespace RPS limits (self-hosted dynamic config / Cloud support) and check persistence latency.
+- **Act:** scale the role whose queue is backing up (KEDA/HPA should already be doing this). If the server is throttling, read the cause first: the `resource_exhausted_cause` tag on the server's `service_errors_resource_exhausted` metric, or the cause in the error itself.
+  - `RPS_LIMIT` / `CONCURRENT_LIMIT` with healthy persistence latency: raise the namespace limit (self-hosted dynamic config / Cloud support).
+  - `PERSISTENCE_LIMIT`: the namespace used up its share of database QPS. Raise it only if the database has headroom.
+  - `SYSTEM_OVERLOADED`: the cluster is the bottleneck, and raising limits makes it worse. Throttle callers (`--queue-rps-limit`), check persistence latency, then scale the server.
+  - `BUSY_WORKFLOW`: one execution is taking too many requests (signals or updates in a hot loop). Find it and spread the work.
 - **Verify:** schedule-to-start back under SLO; batch `in_flight` decreasing.
 
 ### 6. Ledger database outage or failover

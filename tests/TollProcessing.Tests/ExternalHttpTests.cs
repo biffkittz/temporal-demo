@@ -57,7 +57,7 @@ public class ExternalHttpTests
 
         var limited = Assert.IsType<ApplicationFailureException>(await FailureFor(HttpStatusCode.TooManyRequests, h => h.RetryAfter = new(past)));
         Assert.Equal(ErrorTypes.RateLimited, limited.ErrorType);
-        Assert.Null(limited.NextRetryDelay); // NOT zero: a zero delay would retry immediately, forever
+        Assert.Null(limited.NextRetryDelay); // NOT zero: the server reads a zero delay as "stop retrying" (temporalio/temporal#13010)
 
         // A 503 without a usable hint is plain unavailability: ordinary exponential backoff.
         Assert.IsType<HttpRequestException>(await FailureFor(HttpStatusCode.ServiceUnavailable, h => h.RetryAfter = new(past)));
@@ -68,6 +68,19 @@ public class ExternalHttpTests
     {
         var ex = Assert.IsType<ApplicationFailureException>(await FailureFor(HttpStatusCode.TooManyRequests, h => h.RetryAfter = new(TimeSpan.Zero)));
 
+        Assert.Null(ex.NextRetryDelay);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.UnprocessableEntity)]
+    public async Task Bad_request_is_non_retryable_so_it_fails_fast_instead_of_retrying_for_days(HttpStatusCode code)
+    {
+        // A Retry-After on a rejection must not make it retryable: resending the same bad request can never succeed.
+        var ex = Assert.IsType<ApplicationFailureException>(await FailureFor(code, h => h.RetryAfter = new(TimeSpan.FromSeconds(5))));
+
+        Assert.Equal(ErrorTypes.InvalidRequest, ex.ErrorType);
+        Assert.True(ex.NonRetryable);
         Assert.Null(ex.NextRetryDelay);
     }
 }
